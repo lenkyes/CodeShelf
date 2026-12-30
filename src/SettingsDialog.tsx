@@ -2,11 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
-  Archive, Check, Database, Download, FolderOpen, Keyboard, RefreshCw, RotateCcw, Settings2,
-  Trash2, Upload, X,
+  Archive, Check, Database, Download, FolderOpen, Keyboard, Languages, RefreshCw, RotateCcw,
+  Settings2, Trash2, Upload, X,
 } from "lucide-react";
 import { api, errorText, type AppInfo, type HotkeyStatus, type StoredFile, type UpdateInfo, type UpdateProgress } from "./api";
 import { isDesktop } from "./desktop";
+import { useI18n } from "./i18n";
 import type { Transfer } from "./useTransfer";
 
 type Props = {
@@ -24,13 +25,8 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function formatWhen(ms: number): string {
-  if (!ms) return "unknown time";
-  const date = new Date(ms);
-  return date.toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
-
 export default function SettingsDialog({ version, hotkeys, info, transfer, onImport, onClose }: Props) {
+  const { lang, setLang, t } = useI18n();
   const [backups, setBackups] = useState<StoredFile[]>([]);
   const [busyBackup, setBusyBackup] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -38,6 +34,12 @@ export default function SettingsDialog({ version, hotkeys, info, transfer, onImp
   const [updateError, setUpdateError] = useState("");
   const [phase, setPhase] = useState<"idle" | "downloading" | "applying">("idle");
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
+
+  const formatWhen = useCallback((ms: number): string => {
+    if (!ms) return t("settings.unknownTime");
+    const date = new Date(ms);
+    return date.toLocaleString(lang === "zh-CN" ? "zh-CN" : undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  }, [lang, t]);
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => { if (event.key === "Escape") onClose(); };
@@ -115,91 +117,100 @@ export default function SettingsDialog({ version, hotkeys, info, transfer, onImp
   const percent = progress && progress.total > 0 ? Math.min(100, Math.round((progress.received / progress.total) * 100)) : 0;
 
   return <div className="modal-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="modal-card settings-card" role="dialog" aria-modal="true" aria-label="Settings">
+    <section className="modal-card settings-card" role="dialog" aria-modal="true" aria-label={t("settings.title")}>
       <header className="modal-header">
         <div className="modal-title">
           <span className="modal-icon"><Settings2 size={16} /></span>
-          <div><strong>Settings</strong><span className="modal-subtitle">CodeShelf v{version} · local library</span></div>
+          <div><strong>{t("settings.title")}</strong><span className="modal-subtitle">{t("settings.subtitle", { version })}</span></div>
         </div>
-        <button className="icon-button small" aria-label="Close settings" onClick={onClose}><X size={16} /></button>
+        <button className="icon-button small" aria-label={t("settings.close")} onClick={onClose}><X size={16} /></button>
       </header>
 
       <div className="modal-body settings-body">
         <section className="settings-section">
-          <h3><Keyboard size={15} /> Keyboard shortcuts</h3>
-          <ul className="shortcut-list">
-            <li>
-              <span className="shortcut-keys"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Z</kbd></span>
-              <span className="shortcut-copy">Open Quick Search from any app</span>
-              <span className={hotkeys?.quick_search ? "shortcut-ok" : "shortcut-off"}>{hotkeys ? (hotkeys.quick_search ? "Active" : "Unavailable") : "Checking…"}</span>
-            </li>
-            <li>
-              <span className="shortcut-keys"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>X</kbd></span>
-              <span className="shortcut-copy">Open CodeShelf with a new snippet ready to type</span>
-              <span className={hotkeys?.new_snippet ? "shortcut-ok" : "shortcut-off"}>{hotkeys ? (hotkeys.new_snippet ? "Active" : "Unavailable") : "Checking…"}</span>
-            </li>
-            <li>
-              <span className="shortcut-keys"><kbd>Ctrl</kbd><kbd>N</kbd></span>
-              <span className="shortcut-copy">New snippet in the main window</span>
-              <span className="shortcut-hint">In app</span>
-            </li>
-            <li>
-              <span className="shortcut-keys"><kbd>Ctrl</kbd><kbd>S</kbd></span>
-              <span className="shortcut-copy">Save the snippet you are editing</span>
-              <span className="shortcut-hint">In app</span>
-            </li>
-            <li>
-              <span className="shortcut-keys"><kbd>Ctrl</kbd><kbd>F</kbd></span>
-              <span className="shortcut-copy">Search the snippet list</span>
-              <span className="shortcut-hint">In app</span>
-            </li>
-          </ul>
-          {hotkeys && (!hotkeys.quick_search || !hotkeys.new_snippet) && <p className="modal-note">Windows could not register one of the global shortcuts — usually another app already uses it. CodeShelf keeps retrying every few seconds, and you can still use the tray menu.</p>}
+          <h3><Languages size={15} /> {t("settings.language")}</h3>
+          <div className="language-switch" role="group" aria-label={t("settings.language")}>
+            <button className={"language-option" + (lang === "zh-CN" ? " active" : "")} aria-pressed={lang === "zh-CN"} onClick={() => setLang("zh-CN")}>简体中文</button>
+            <button className={"language-option" + (lang === "en" ? " active" : "")} aria-pressed={lang === "en"} onClick={() => setLang("en")}>English</button>
+          </div>
+          <p className="modal-note">{t("settings.languageNote")}</p>
         </section>
 
         <section className="settings-section">
-          <h3><Database size={15} /> Backup &amp; transfer</h3>
+          <h3><Keyboard size={15} /> {t("settings.shortcuts")}</h3>
+          <ul className="shortcut-list">
+            <li>
+              <span className="shortcut-keys"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Z</kbd></span>
+              <span className="shortcut-copy">{t("shortcut.quickSearch")}</span>
+              <span className={hotkeys?.quick_search ? "shortcut-ok" : "shortcut-off"}>{hotkeys ? (hotkeys.quick_search ? t("shortcut.active") : t("shortcut.unavailable")) : t("shortcut.checking")}</span>
+            </li>
+            <li>
+              <span className="shortcut-keys"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>X</kbd></span>
+              <span className="shortcut-copy">{t("shortcut.newSnippet")}</span>
+              <span className={hotkeys?.new_snippet ? "shortcut-ok" : "shortcut-off"}>{hotkeys ? (hotkeys.new_snippet ? t("shortcut.active") : t("shortcut.unavailable")) : t("shortcut.checking")}</span>
+            </li>
+            <li>
+              <span className="shortcut-keys"><kbd>Ctrl</kbd><kbd>N</kbd></span>
+              <span className="shortcut-copy">{t("shortcut.newInApp")}</span>
+              <span className="shortcut-hint">{t("shortcut.inApp")}</span>
+            </li>
+            <li>
+              <span className="shortcut-keys"><kbd>Ctrl</kbd><kbd>S</kbd></span>
+              <span className="shortcut-copy">{t("shortcut.save")}</span>
+              <span className="shortcut-hint">{t("shortcut.inApp")}</span>
+            </li>
+            <li>
+              <span className="shortcut-keys"><kbd>Ctrl</kbd><kbd>F</kbd></span>
+              <span className="shortcut-copy">{t("shortcut.searchList")}</span>
+              <span className="shortcut-hint">{t("shortcut.inApp")}</span>
+            </li>
+          </ul>
+          {hotkeys && (!hotkeys.quick_search || !hotkeys.new_snippet) && <p className="modal-note">{t("settings.hotkeyNote")}</p>}
+        </section>
+
+        <section className="settings-section">
+          <h3><Database size={15} /> {t("settings.data")}</h3>
           <div className="settings-actions">
-            <button className="primary-button" onClick={() => { void backupNow(); }} disabled={busyBackup}><Database size={14} />{busyBackup ? "Backing up…" : "Back up now"}</button>
-            <button className="secondary-button" onClick={() => { void transfer.exportLibrary(); }}><Download size={14} />Export library…</button>
-            <button className="secondary-button" onClick={onImport}><Upload size={14} />Import library…</button>
-            {info?.backup_folder && isDesktop && <button className="secondary-button" onClick={() => { void api.revealInFolder(info.backup_folder).catch(() => undefined); }}><FolderOpen size={14} />Open backup folder</button>}
+            <button className="primary-button" onClick={() => { void backupNow(); }} disabled={busyBackup}><Database size={14} />{busyBackup ? t("settings.backupBusy") : t("settings.backupNow")}</button>
+            <button className="secondary-button" onClick={() => { void transfer.exportLibrary(); }}><Download size={14} />{t("settings.export")}</button>
+            <button className="secondary-button" onClick={onImport}><Upload size={14} />{t("settings.import")}</button>
+            {info?.backup_folder && isDesktop && <button className="secondary-button" onClick={() => { void api.revealInFolder(info.backup_folder).catch(() => undefined); }}><FolderOpen size={14} />{t("settings.openBackupFolder")}</button>}
           </div>
-          <p className="modal-note">A backup is a complete JSON copy of your snippets, folders, tags and notes. To move to another computer, copy the backup file there and use <strong>Import library…</strong>.</p>
+          <p className="modal-note">{t("settings.dataNote")}</p>
           <div className="backup-list">
-            <div className="backup-list-head"><span>Saved backups</span><span>{backups.length}</span></div>
-            {backups.length === 0 && <p className="backup-empty">No backups yet. “Back up now” saves your whole library in one click.</p>}
+            <div className="backup-list-head"><span>{t("settings.savedBackups")}</span><span>{backups.length}</span></div>
+            {backups.length === 0 && <p className="backup-empty">{t("settings.noBackups")}</p>}
             {backups.map((file) => <div className="backup-row" key={file.path}>
               <span className="backup-icon"><Archive size={14} /></span>
               <span className="backup-copy"><strong>{file.name}</strong><em>{formatWhen(file.modified_ms)} · {formatBytes(file.bytes)}</em></span>
-              <button className="tiny-text-button" onClick={() => { void restore(file); }}><RotateCcw size={12} />Restore</button>
-              <button className="icon-button small" title="Delete backup" aria-label={`Delete ${file.name}`} onClick={() => { void remove(file); }}><Trash2 size={14} /></button>
+              <button className="tiny-text-button" onClick={() => { void restore(file); }}><RotateCcw size={12} />{t("settings.restore")}</button>
+              <button className="icon-button small" title={t("settings.deleteBackup", { name: file.name })} aria-label={t("settings.deleteBackup", { name: file.name })} onClick={() => { void remove(file); }}><Trash2 size={14} /></button>
             </div>)}
           </div>
         </section>
 
         <section className="settings-section">
-          <h3><RefreshCw size={15} /> Updates</h3>
+          <h3><RefreshCw size={15} /> {t("settings.updates")}</h3>
           <div className="update-row">
-            <div className="update-current"><strong>CodeShelf v{version}</strong><span>{update?.available ? `v${update.latest} is available` : "Installed build"}</span></div>
-            <button className="secondary-button" onClick={() => { void checkForUpdates(); }} disabled={checking || !isDesktop || phase !== "idle"}><RefreshCw size={14} className={checking ? "spin" : undefined} />{checking ? "Checking…" : "Check for updates"}</button>
+            <div className="update-current"><strong>CodeShelf v{version}</strong><span>{update?.available ? t("settings.updateAvailable", { version: update.latest }) : t("settings.installedBuild")}</span></div>
+            <button className="secondary-button" onClick={() => { void checkForUpdates(); }} disabled={checking || !isDesktop || phase !== "idle"}><RefreshCw size={14} className={checking ? "spin" : undefined} />{checking ? t("settings.checking") : t("settings.checkUpdates")}</button>
           </div>
           {updateError && <p className="modal-warning">{updateError}</p>}
-          {update && !update.available && !updateError && <p className="modal-ok"><Check size={14} />You are on the latest version (v{update.current}).</p>}
+          {update && !update.available && !updateError && <p className="modal-ok"><Check size={14} />{t("settings.latest", { version: update.current })}</p>}
           {update && update.available && phase === "idle" && <>
             <div className="update-notes">
-              <strong>What's new in v{update.latest}</strong>
-              <p>{update.notes ? update.notes.slice(0, 1200) : "No release notes were provided."}</p>
+              <strong>{t("settings.whatsNew", { version: update.latest })}</strong>
+              <p>{update.notes ? update.notes.slice(0, 1200) : t("settings.noNotes")}</p>
             </div>
             <div className="settings-actions">
-              <button className="primary-button" onClick={() => { void downloadAndInstall(); }}><Download size={14} />Download &amp; install v{update.latest}</button>
-              {update.page_url && <button className="secondary-button" onClick={() => { void openUrl(update.page_url).catch(() => undefined); }}>View release</button>}
+              <button className="primary-button" onClick={() => { void downloadAndInstall(); }}><Download size={14} />{t("settings.downloadInstall", { version: update.latest })}</button>
+              {update.page_url && <button className="secondary-button" onClick={() => { void openUrl(update.page_url).catch(() => undefined); }}>{t("settings.viewRelease")}</button>}
             </div>
-            <p className="modal-note">CodeShelf downloads {update.asset_name || "the new build"}, replaces its own executable and restarts automatically.</p>
+            <p className="modal-note">{t("settings.updateNote", { name: update.asset_name || t("settings.defaultAsset") })}</p>
           </>}
           {phase !== "idle" && <div className="update-progress" role="status" aria-live="polite">
             <div className="update-progress-label">
-              <span>{phase === "applying" ? "Installing and restarting…" : "Downloading update…"}</span>
+              <span>{phase === "applying" ? t("settings.applying") : t("settings.downloading")}</span>
               <span>{phase === "downloading" ? `${percent}%` : ""}</span>
             </div>
             <div className="progress-track"><div className="progress-fill" style={{ width: `${phase === "applying" ? 100 : percent}%` }} /></div>
@@ -207,15 +218,15 @@ export default function SettingsDialog({ version, hotkeys, info, transfer, onImp
         </section>
 
         <section className="settings-section settings-about">
-          <h3>About this build</h3>
-          <p className="modal-note">Executable: <code>{info?.exe_path || "—"}</code></p>
-          <p className="modal-note">Your snippets are stored locally on this device. Nothing is uploaded; backups and exports are written where you choose.</p>
+          <h3>{t("settings.about")}</h3>
+          <p className="modal-note">{t("settings.exe", { path: info?.exe_path || "—" })}</p>
+          <p className="modal-note">{t("settings.aboutNote")}</p>
         </section>
       </div>
 
       <footer className="modal-footer">
-        <span className="settings-footer-note">Ctrl+Shift+Z quick search · Ctrl+Shift+X new snippet</span>
-        <button className="secondary-button" onClick={onClose}>Done</button>
+        <span className="settings-footer-note">{t("settings.footer")}</span>
+        <button className="secondary-button" onClick={onClose}>{t("settings.done")}</button>
       </footer>
     </section>
   </div>;

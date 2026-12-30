@@ -31,13 +31,14 @@ export function readLibrary(): Snippet[] {
     return Array.isArray(parsed) ? parsed : initialSnippets;
   } catch { return initialSnippets; }
 }
-export function dateLabel(value: string) {
+export function dateLabel(value: string, language: "en" | "zh-CN" = "en") {
   const date = new Date(value);
   const days = Math.floor((Date.now() - date.getTime()) / 86400000);
-  if (days <= 0) return "Today";
-  if (days === 1) return "Yesterday";
-  if (days < 7) return String(days) + " days ago";
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const zh = language === "zh-CN";
+  if (days <= 0) return zh ? "今天" : "Today";
+  if (days === 1) return zh ? "昨天" : "Yesterday";
+  if (days < 7) return zh ? String(days) + " 天前" : String(days) + " days ago";
+  return date.toLocaleDateString(zh ? "zh-CN" : undefined, { month: zh ? "numeric" : "short", day: "numeric" });
 }
 export function makeNewSnippet(): Snippet {
   const now = new Date().toISOString();

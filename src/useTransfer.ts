@@ -8,6 +8,7 @@ import {
   type LibraryMeta,
 } from "./transfer";
 import type { Snippet } from "./library";
+import type { MessageKey } from "./i18n";
 
 export type ImportPreview = {
   name: string;
@@ -31,6 +32,8 @@ export type Transfer = {
   cancelImport: () => void;
 };
 
+type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
+
 type TransferOptions = {
   version: string;
   /** Reads the library as it is right now (not as it was when the hook rendered). */
@@ -38,6 +41,7 @@ type TransferOptions = {
   /** Applies an import and returns the toast message. */
   apply: (incoming: Snippet[], mode: "merge" | "replace") => string;
   notify: (message: string) => void;
+  t: Translate;
 };
 
 function stamp(): string {
@@ -58,6 +62,15 @@ function downloadInBrowser(contents: string, fileName: string) {
 
 const JSON_FILTER = [{ name: "CodeShelf library (JSON)", extensions: ["json"] }];
 
+/** Maps the stable parse error codes from transfer.ts to localized text. */
+export function transferError(error: unknown, t: Translate): string {
+  const message = errorText(error);
+  if (message === "invalid-json") return t("transfer.err.invalidJson");
+  if (message === "not-library") return t("transfer.err.notLibrary");
+  if (message === "empty") return t("transfer.err.empty");
+  return message;
+}
+
 /**
  * Import / export / backup flows shared by the sidebar shortcuts and the
  * settings dialog. The heavy lifting (file IO, JSON validation, merging) lives
@@ -75,44 +88,47 @@ export function useTransfer(options: TransferOptions): Transfer {
   }, []);
 
   const exportLibrary = useCallback(async () => {
-    const { notify, getSnippets } = optionsRef.current;
+    const { notify, getSnippets, t } = optionsRef.current;
     const payload = currentPayload();
     const count = getSnippets().length;
     if (!isDesktop) {
       downloadInBrowser(payload, `codeshelf-library-${stamp()}.json`);
-      notify(`Exported ${count} snippets`);
+      notify(t("transfer.exported", { count }));
       return;
     }
     try {
       const target = await save({ defaultPath: `codeshelf-library-${stamp()}.json`, filters: JSON_FILTER });
       if (!target) return;
       const file = await api.writeTextFile(target, payload);
-      notify(`Exported ${count} snippets to ${file.name}`);
+      notify(t("transfer.exportedTo", { count, name: file.name }));
     } catch (error) {
-      notify("Export failed: " + errorText(error));
+      notify(t("transfer.exportFailed", { error: errorText(error) }));
     }
   }, [currentPayload]);
 
   const importText = useCallback((text: string, name: string) => {
-    const { notify } = optionsRef.current;
+    const { notify, t } = optionsRef.current;
     try {
       const parsed = parseLibraryFile(text);
       setPreview({ name, snippets: parsed.snippets, skipped: parsed.skipped, meta: parsed.meta });
     } catch (error) {
-      notify("Import failed: " + errorText(error));
+      notify(t("transfer.importFailed", { error: transferError(error, t) }));
     }
   }, []);
 
   const importFile = useCallback((file: File) => {
     const reader = new FileReader();
     reader.onload = () => importText(String(reader.result ?? ""), file.name);
-    reader.onerror = () => optionsRef.current.notify("Import failed: the file could not be read");
+    reader.onerror = () => {
+      const { notify, t } = optionsRef.current;
+      notify(t("transfer.importFailed", { error: t("transfer.err.read") }));
+    };
     reader.readAsText(file);
   }, [importText]);
 
   const pickImport = useCallback(async () => {
     if (!isDesktop) return false;
-    const { notify } = optionsRef.current;
+    const { notify, t } = optionsRef.current;
     try {
       const picked = await open({ multiple: false, directory: false, filters: JSON_FILTER });
       if (!picked || Array.isArray(picked)) return true;
@@ -120,31 +136,31 @@ export function useTransfer(options: TransferOptions): Transfer {
       const name = picked.split(/[\\/]/).pop() || "library.json";
       importText(text, name);
     } catch (error) {
-      notify("Import failed: " + errorText(error));
+      notify(t("transfer.importFailed", { error: errorText(error) }));
     }
     return true;
   }, [importText]);
 
   const backupNow = useCallback(async () => {
-    const { notify } = optionsRef.current;
+    const { notify, t } = optionsRef.current;
     if (!isDesktop) {
-      notify("Backup is available in the desktop app");
+      notify(t("transfer.backupDesktopOnly"));
       return null;
     }
     try {
       const file = await api.backupLibrary(currentPayload());
       setLastBackup(file);
-      notify(`Backup saved · ${file.name}`);
+      notify(t("transfer.backupSaved", { name: file.name }));
       return file;
     } catch (error) {
-      notify("Backup failed: " + errorText(error));
+      notify(t("transfer.backupFailed", { error: errorText(error) }));
       return null;
     }
   }, [currentPayload]);
 
   const restoreBackup = useCallback(async (file: StoredFile) => {
-    const { notify, apply, getSnippets, version } = optionsRef.current;
-    if (!window.confirm(`Restore “${file.name}”?\n\nYour current library is backed up first, then replaced with the contents of this backup.`)) return;
+    const { notify, apply, getSnippets, version, t } = optionsRef.current;
+    if (!window.confirm(t("transfer.restoreConfirm", { name: file.name }))) return;
     try {
       const text = await api.readTextFile(file.path);
       const parsed = parseLibraryFile(text);
@@ -156,18 +172,18 @@ export function useTransfer(options: TransferOptions): Transfer {
       }
       notify(apply(parsed.snippets, "replace"));
     } catch (error) {
-      notify("Restore failed: " + errorText(error));
+      notify(t("transfer.restoreFailed", { error: transferError(error, t) }));
     }
   }, []);
 
   const removeBackup = useCallback(async (file: StoredFile) => {
-    const { notify } = optionsRef.current;
-    if (!window.confirm(`Delete the backup “${file.name}”?`)) return;
+    const { notify, t } = optionsRef.current;
+    if (!window.confirm(t("transfer.deleteConfirm", { name: file.name }))) return;
     try {
       await api.deleteFile(file.path);
-      notify("Backup deleted");
+      notify(t("transfer.backupDeleted"));
     } catch (error) {
-      notify("Could not delete backup: " + errorText(error));
+      notify(t("transfer.deleteFailed", { error: errorText(error) }));
     }
   }, []);
 

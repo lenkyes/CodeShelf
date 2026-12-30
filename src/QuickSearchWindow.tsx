@@ -5,8 +5,10 @@ import { isDesktop, listenInWindow } from "./desktop";
 import { languageClass, readLibrary, STORE_KEY, type Snippet } from "./library";
 import { indexSnippets, searchSnippets } from "./search";
 import type { HotkeyStatus } from "./api";
+import { useI18n } from "./i18n";
 
 export default function QuickSearchWindow() {
+  const { t } = useI18n();
   const [snippets, setSnippets] = useState(readLibrary);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -77,7 +79,7 @@ export default function QuickSearchWindow() {
   }
 
   function dismiss() {
-    if (isDesktop) void invoke("hide_quick_search").catch(() => setError("Could not close Quick Search."));
+    if (isDesktop) void invoke("hide_quick_search").catch(() => setError(t("qs.errorClose")));
   }
 
   async function openResult(snippet: Snippet) {
@@ -86,7 +88,7 @@ export default function QuickSearchWindow() {
     try {
       await invoke("open_snippet", { id: snippet.id });
     } catch {
-      setError("Could not open this snippet. Please try again.");
+      setError(t("qs.errorOpen"));
       inputRef.current?.focus({ preventScroll: true });
     } finally {
       opening.current = false;
@@ -110,24 +112,26 @@ export default function QuickSearchWindow() {
   }
 
   const hasQuery = query.trim().length > 0;
-  const resultLabel = total > results.length ? `${results.length} of ${total} results` : `${total} ${total === 1 ? "result" : "results"}`;
+  const resultLabel = total > results.length
+    ? t("qs.countLimited", { shown: results.length, total })
+    : t(total === 1 ? "qs.countOne" : "qs.countMany", { count: total });
 
-  return <section className="quick-search-panel" role="dialog" aria-label="CodeShelf Quick Search" onKeyDown={onSearchKeys}>
+  return <section className="quick-search-panel" role="dialog" aria-label={t("qs.label")} onKeyDown={onSearchKeys}>
     <header className="quick-search-heading">
-      <div className="quick-search-brand"><span className="quick-search-mark"><Braces size={16} /></span><strong>Quick Search</strong></div>
-      <button className="quick-search-close" aria-label="Close Quick Search" title="Close (Esc)" onClick={dismiss}><X size={17} /></button>
+      <div className="quick-search-brand"><span className="quick-search-mark"><Braces size={16} /></span><strong>{t("qs.title")}</strong></div>
+      <button className="quick-search-close" aria-label={t("qs.closeTitle")} title={t("qs.closeTitle")} onClick={dismiss}><X size={17} /></button>
     </header>
     <div className="quick-search-input-wrap">
       <Search size={20} aria-hidden="true" />
       <input
         ref={inputRef}
         role="combobox"
-        aria-label="Search snippets"
+        aria-label={t("qs.inputLabel")}
         aria-autocomplete="list"
         aria-expanded={results.length > 0}
         aria-controls="quick-search-results"
         aria-activedescendant={results.length ? `quick-search-option-${selectedIndex}` : undefined}
-        placeholder="Search snippets, code, tags…"
+        placeholder={t("qs.placeholder")}
         value={query}
         autoFocus
         autoComplete="off"
@@ -142,10 +146,10 @@ export default function QuickSearchWindow() {
       {hotkeyAvailable && <kbd>Ctrl+Shift+Z</kbd>}
     </div>
     <div className="quick-search-section-label">
-      <span>{hasQuery ? "Search results" : "Recently updated"}</span>
+      <span>{hasQuery ? t("qs.results") : t("qs.recent")}</span>
       {hasQuery && <span role="status" aria-live="polite">{resultLabel}</span>}
     </div>
-    <ul className="quick-search-results" ref={resultsRef} id="quick-search-results" role="listbox" aria-label="Matching snippets" hidden={results.length === 0}>
+    <ul className="quick-search-results" ref={resultsRef} id="quick-search-results" role="listbox" aria-label={t("qs.results")} hidden={results.length === 0}>
       {results.map((item, rowIndex) => <li
         key={item.id}
         id={`quick-search-option-${rowIndex}`}
@@ -158,23 +162,23 @@ export default function QuickSearchWindow() {
       >
         <span className={`quick-search-language lang-${languageClass(item.language)}`}><FileCode2 size={15} aria-hidden="true" /></span>
         <span className="quick-search-result-copy">
-          <span className="quick-search-result-title"><strong>{item.title}</strong>{item.favorite && <Heart size={12} fill="currentColor" aria-label="Favorite" />}</span>
-          <span className="quick-search-result-meta">{item.description || item.code.trim().split(/\r?\n/, 1)[0] || item.tags.join(", ") || "No description"}</span>
+          <span className="quick-search-result-title"><strong>{item.title}</strong>{item.favorite && <Heart size={12} fill="currentColor" aria-label={t("qs.favorite")} />}</span>
+          <span className="quick-search-result-meta">{item.description || item.code.trim().split(/\r?\n/, 1)[0] || item.tags.join(", ") || t("qs.noDescription")}</span>
         </span>
         <span className="quick-search-result-side"><span>{item.language}</span>{item.folder && <span><Folder size={12} aria-hidden="true" /><span>{item.folder}</span></span>}</span>
       </li>)}
     </ul>
     {results.length === 0 && <div className="quick-search-empty">
       <Search size={21} aria-hidden="true" />
-      <strong>{hasQuery ? "No matching snippets" : "No snippets yet"}</strong>
-      <span>{hasQuery ? "Try a title, tag, language, or part of the code." : "Add a snippet in CodeShelf to find it here."}</span>
+      <strong>{hasQuery ? t("qs.noMatch") : t("qs.noSnippets")}</strong>
+      <span>{hasQuery ? t("qs.noMatchHint") : t("qs.noSnippetsHint")}</span>
     </div>}
     <footer className="quick-search-footer">
       {error ? <span className="quick-search-error" role="alert">{error}</span> : <>
-        <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
-        <span><kbd>Enter</kbd> Open in CodeShelf</span>
-        <span><kbd>Esc</kbd> Close</span>
-        <span className="quick-search-new">Ctrl+Shift+X New snippet</span>
+        <span><kbd>↑</kbd><kbd>↓</kbd> {t("qs.navigate")}</span>
+        <span><kbd>Enter</kbd> {t("qs.openIn")}</span>
+        <span><kbd>Esc</kbd> {t("qs.closeHint")}</span>
+        <span className="quick-search-new">Ctrl+Shift+X {t("qs.newSnippetHint")}</span>
       </>}
     </footer>
   </section>;

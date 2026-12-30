@@ -53,11 +53,11 @@ test("missing fields fall back to sane defaults", () => {
   assert.equal(normalizeSnippet({ description: "no title" }), null);
 });
 
-test("bad files are rejected with a readable reason", () => {
-  assert.throws(() => parseLibraryFile("not json"), /not valid JSON/);
-  assert.throws(() => parseLibraryFile(JSON.stringify({ hello: "world" })), /does not contain/);
-  assert.throws(() => parseLibraryFile(JSON.stringify({ snippets: [] })), /No importable snippets/);
-  assert.throws(() => parseLibraryFile(JSON.stringify({ snippets: [{ title: 1 }] })), /No importable snippets/);
+test("bad files are rejected with a stable reason code", () => {
+  assert.throws(() => parseLibraryFile("not json"), /invalid-json/);
+  assert.throws(() => parseLibraryFile(JSON.stringify({ hello: "world" })), /not-library/);
+  assert.throws(() => parseLibraryFile(JSON.stringify({ snippets: [] })), /empty/);
+  assert.throws(() => parseLibraryFile(JSON.stringify({ snippets: [{ title: 1 }] })), /empty/);
 });
 
 test("merging adds new snippets, updates newer ones and skips duplicates", () => {

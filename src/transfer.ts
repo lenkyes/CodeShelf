@@ -94,7 +94,7 @@ export function parseLibraryFile(text: string): ParsedLibrary {
   try {
     data = JSON.parse(text.replace(/^\uFEFF/, ""));
   } catch {
-    throw new Error("That file is not valid JSON.");
+    throw new Error("invalid-json");
   }
 
   let rows: unknown[];
@@ -113,7 +113,7 @@ export function parseLibraryFile(text: string): ParsedLibrary {
       appVersion: optionalString(record.appVersion),
     };
   } else {
-    throw new Error("That file does not contain a CodeShelf snippet library.");
+    throw new Error("not-library");
   }
 
   const snippets: Snippet[] = [];
@@ -124,7 +124,7 @@ export function parseLibraryFile(text: string): ParsedLibrary {
     else skipped += 1;
   }
   if (snippets.length === 0) {
-    throw new Error("No importable snippets were found in that file.");
+    throw new Error("empty");
   }
   return { snippets, meta, skipped };
 }

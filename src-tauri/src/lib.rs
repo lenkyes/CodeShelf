@@ -29,6 +29,8 @@ struct RuntimeState {
     quick_search_ready: AtomicBool,
     main_ready: AtomicBool,
     pending_new_snippet: AtomicBool,
+    /// Interface language of the tray menu: false = English, true = 简体中文.
+    chinese: AtomicBool,
 }
 
 #[derive(Serialize, Clone)]
@@ -318,39 +320,50 @@ fn spawn_hotkey_listener(app: AppHandle, state: Arc<RuntimeState>) {
 // Tray
 // ----------------------------------------------------------------------------
 
-fn create_tray(app: &AppHandle, state: &RuntimeState) -> tauri::Result<()> {
+fn tray_tooltip(chinese: bool) -> &'static str {
+    if chinese {
+        "CodeShelf — Ctrl+Shift+Z 快速搜索 · Ctrl+Shift+X 新建片段"
+    } else {
+        "CodeShelf — Ctrl+Shift+Z to search, Ctrl+Shift+X for a new snippet"
+    }
+}
+
+fn tray_menu(app: &AppHandle, state: &RuntimeState) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+
+    let chinese = state.chinese.load(Ordering::Relaxed);
+    let quick = state.quick_search_hotkey.load(Ordering::Relaxed);
+    let fresh = state.new_snippet_hotkey.load(Ordering::Relaxed);
+    let (open_label, new_label, search_label, quit_label) = if chinese {
+        (
+            "打开 CodeShelf".to_string(),
+            if fresh { "新建片段 (Ctrl+Shift+X)".to_string() } else { "新建片段".to_string() },
+            if quick { "快速搜索 (Ctrl+Shift+Z)".to_string() } else { "快速搜索".to_string() },
+            "退出 CodeShelf".to_string(),
+        )
+    } else {
+        (
+            "Open CodeShelf".to_string(),
+            if fresh { "New Snippet (Ctrl+Shift+X)".to_string() } else { "New Snippet".to_string() },
+            if quick { "Quick Search (Ctrl+Shift+Z)".to_string() } else { "Quick Search".to_string() },
+            "Quit CodeShelf".to_string(),
+        )
+    };
+    let open = MenuItem::with_id(app, "open-library", &open_label, true, None::<&str>)?;
+    let new_snippet = MenuItem::with_id(app, "new-snippet", &new_label, true, None::<&str>)?;
+    let search = MenuItem::with_id(app, "quick-search", &search_label, true, None::<&str>)?;
+    let divider = PredefinedMenuItem::separator(app)?;
+    let quit = MenuItem::with_id(app, "quit", &quit_label, true, None::<&str>)?;
+    Menu::with_items(app, &[&open, &new_snippet, &search, &divider, &quit])
+}
+
+fn create_tray(app: &AppHandle, state: &RuntimeState) -> tauri::Result<()> {
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-    let open = MenuItem::with_id(app, "open-library", "Open CodeShelf", true, None::<&str>)?;
-    let new_snippet = MenuItem::with_id(
-        app,
-        "new-snippet",
-        if state.new_snippet_hotkey.load(Ordering::Relaxed) {
-            "New Snippet (Ctrl+Shift+X)"
-        } else {
-            "New Snippet"
-        },
-        true,
-        None::<&str>,
-    )?;
-    let search = MenuItem::with_id(
-        app,
-        "quick-search",
-        if state.quick_search_hotkey.load(Ordering::Relaxed) {
-            "Quick Search (Ctrl+Shift+Z)"
-        } else {
-            "Quick Search"
-        },
-        true,
-        None::<&str>,
-    )?;
-    let divider = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit CodeShelf", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &new_snippet, &search, &divider, &quit])?;
+    let menu = tray_menu(app, state)?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip("CodeShelf — Ctrl+Shift+Z to search, Ctrl+Shift+X for a new snippet")
+        .tooltip(tray_tooltip(state.chinese.load(Ordering::Relaxed)))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -831,6 +844,20 @@ fn take_pending_new_snippet(state: tauri::State<Arc<RuntimeState>>) -> bool {
     state.pending_new_snippet.swap(false, Ordering::SeqCst)
 }
 
+/// Re-labels the tray menu when the interface language changes.
+#[tauri::command]
+fn set_language(app: AppHandle, state: tauri::State<Arc<RuntimeState>>, lang: String) {
+    let chinese = lang.to_lowercase().starts_with("zh");
+    state.chinese.store(chinese, Ordering::Relaxed);
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let runtime: &RuntimeState = &state;
+        if let Ok(menu) = tray_menu(&app, runtime) {
+            let _ = tray.set_menu(Some(menu));
+        }
+        let _ = tray.set_tooltip(Some(tray_tooltip(chinese)));
+    }
+}
+
 #[cfg(windows)]
 fn spawn_reveal(target: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
@@ -890,6 +917,7 @@ pub fn run() {
             open_snippet,
             window_ready,
             take_pending_new_snippet,
+            set_language,
             reveal_in_folder,
             app_info,
             backup_library,
