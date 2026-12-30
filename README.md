@@ -10,6 +10,7 @@
 [![Downloads](https://img.shields.io/github/downloads/lenkyes/CodeShelf/total?style=flat-square)](https://github.com/lenkyes/CodeShelf/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4?style=flat-square)](#download-and-run)
 [![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%202-24C8D8?style=flat-square)](https://tauri.app)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 
 </div>
 
@@ -172,7 +173,17 @@ Issues and pull requests are welcome. Please run the tests above before submitti
 
 ## License
 
-No open-source license has been added to this repository yet. Until one is, the source code is © 2026 lenkyes — all rights reserved. If you would like to reuse it, please open an issue to ask.
+Released under the [MIT License](LICENSE) © 2026 lenkyes. You are free to use, copy, modify, merge, publish, distribute, sublicense and sell copies of the software, provided the copyright notice and this permission notice are included. The software is provided “as is”, without warranty of any kind — see the [LICENSE](LICENSE) file for the full text.
+
+## Disclaimer
+
+- **No warranty.** CodeShelf is provided “as is”, without warranty of any kind, express or implied. The author is not liable for any loss of data, loss of profit, or any other damage arising from the use of, or inability to use, this software.
+- **Your data is your responsibility.** All snippets, folders, notes and settings are stored locally on your computer (see [Where your data lives](#where-your-data-lives)). There is no cloud sync and no automatic off-device backup — please use **Back up now** / **Export library…** regularly. Data can be lost if the app data folder is removed, the disk fails, or the system is reinstalled.
+- **The security code is a local convenience lock.** It deters someone who opens your PC or browses your files; it is not a defence against an attacker with administrator rights, or one who patches the binary or dumps process memory. **If you forget the security code, the encrypted library cannot be recovered.**
+- **Backups and exports are plain text.** Backup / export JSON files (and the plain WebView storage used before a security code is enabled) contain your snippets unencrypted — store them accordingly.
+- **In-app updates** download and run the executable published in this repository's GitHub Releases. Check the release page if you want to verify what you are installing.
+- **Third-party components** (Tauri, React, highlight.js, the Argon2id / AES-256-GCM crates, etc.) remain under their own licenses; see `package-lock.json`, `src-tauri/Cargo.lock` and `vendor/` for details.
+- “Windows”, “GitHub” and other names are trademarks of their respective owners; CodeShelf is not affiliated with or endorsed by them.
 
 ---
 

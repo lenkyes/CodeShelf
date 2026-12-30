@@ -10,6 +10,7 @@
 [![Downloads](https://img.shields.io/github/downloads/lenkyes/CodeShelf/total?style=flat-square)](https://github.com/lenkyes/CodeShelf/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4?style=flat-square)](#下载与运行)
 [![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%202-24C8D8?style=flat-square)](https://tauri.app)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 
 </div>
 
@@ -172,7 +173,17 @@ npx tauri build --no-bundle
 
 ## 许可
 
-本仓库目前还没有添加开源许可证。在添加之前，源代码版权归 © 2026 lenkyes 所有（保留所有权利）。如需复用，请先开 Issue 说明。
+本项目以 [MIT License](LICENSE) 开源，© 2026 lenkyes。你可以自由使用、复制、修改、合并、发布、分发、再许可和/或销售本软件的副本，但需保留版权声明与许可声明。软件按“原样”提供，不附带任何形式的担保 —— 完整条款见 [LICENSE](LICENSE) 文件。
+
+## 免责声明
+
+- **不提供担保。** CodeShelf 按“原样”提供，不附带任何明示或暗示的担保。作者不对因使用或无法使用本软件而造成的任何数据丢失、利润损失或其他损害承担责任。
+- **数据由你自行负责。** 所有片段、文件夹、备注和设置都保存在你的本机（见 [数据存放位置](#数据存放位置)）。软件没有云同步，也不会自动做异机备份 —— 请定期使用 **立即备份** / **导出片段库…**。如果应用数据目录被删除、磁盘损坏或系统重装，数据可能丢失。
+- **安全码是本地便利性锁。** 它能挡住“打开你电脑、翻看文件”的人，但无法防御拥有管理员权限、会逆向打补丁或内存转储的攻击者。**忘记安全码后，加密的片段库无法恢复。**
+- **备份与导出文件是明文。** 备份/导出的 JSON（以及开启安全码之前 WebView 中的明文存储）包含未加密的片段内容，请妥善保管。
+- **应用内更新** 会下载并运行本仓库 GitHub Releases 中发布的程序；如需确认安装内容，请到 Release 页面核对。
+- **第三方组件**（Tauri、React、highlight.js、Argon2id / AES-256-GCM 等）遵循各自的开源协议，详见 `package-lock.json`、`src-tauri/Cargo.lock` 与 `vendor/`。
+- “Windows”“GitHub”等名称是其各自所有者的商标；本项目与它们没有从属或背书关系。
 
 ---
 
