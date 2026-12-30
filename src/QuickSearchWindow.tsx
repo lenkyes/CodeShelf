@@ -4,6 +4,7 @@ import { Braces, FileCode2, Folder, Heart, Search, X } from "lucide-react";
 import { isDesktop, listenInWindow } from "./desktop";
 import { languageClass, readLibrary, STORE_KEY, type Snippet } from "./library";
 import { indexSnippets, searchSnippets } from "./search";
+import type { HotkeyStatus } from "./api";
 
 export default function QuickSearchWindow() {
   const [snippets, setSnippets] = useState(readLibrary);
@@ -23,27 +24,46 @@ export default function QuickSearchWindow() {
     const input = inputRef.current;
     const focusInput = () => input?.focus({ preventScroll: true });
     const refresh = () => setSnippets(readLibrary());
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === STORE_KEY || event.key === null) refresh();
-    };
-    let focusFrame = 0;
-    window.addEventListener("storage", onStorage);
-    window.addEventListener("focus", focusInput);
-    focusInput();
-    if (isDesktop) void invoke<boolean>("global_hotkey_available").then(setHotkeyAvailable).catch(() => undefined);
-    const unlisten = isDesktop ? listenInWindow("quick-search", "quick-search-open", () => {
+    const resetPanel = () => {
       refresh();
       setQuery("");
       setActiveIndex(0);
       setError("");
       resultsRef.current?.scrollTo({ top: 0 });
       focusInput();
+    };
+    const onFocus = () => {
+      // Every activation starts from a clean panel. Doing this on the window
+      // focus event means a hotkey press still works even if the Tauri
+      // "quick-search-open" event was missed while the webview was busy.
+      resetPanel();
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === STORE_KEY || event.key === null) refresh();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") resetPanel();
+    };
+    let focusFrame = 0;
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    focusInput();
+    if (isDesktop) {
+      void invoke("window_ready").catch(() => undefined);
+      void invoke<HotkeyStatus>("hotkey_status")
+        .then((status) => setHotkeyAvailable(status.quick_search))
+        .catch(() => undefined);
+    }
+    const unlisten = isDesktop ? listenInWindow("quick-search", "quick-search-open", () => {
+      resetPanel();
       window.cancelAnimationFrame(focusFrame);
       focusFrame = window.requestAnimationFrame(focusInput);
     }) : undefined;
     return () => {
       window.removeEventListener("storage", onStorage);
-      window.removeEventListener("focus", focusInput);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.cancelAnimationFrame(focusFrame);
       unlisten?.();
     };
@@ -154,6 +174,7 @@ export default function QuickSearchWindow() {
         <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
         <span><kbd>Enter</kbd> Open in CodeShelf</span>
         <span><kbd>Esc</kbd> Close</span>
+        <span className="quick-search-new">Ctrl+Shift+X New snippet</span>
       </>}
     </footer>
   </section>;

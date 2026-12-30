@@ -1,10 +1,90 @@
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 const MAIN_WINDOW: &str = "main";
 const QUICK_SEARCH_WINDOW: &str = "quick-search";
 const TRAY_ID: &str = "codeshelf";
 
-struct HotkeyRegistration(bool);
+const HOTKEY_QUICK_SEARCH: i32 = 1;
+const HOTKEY_NEW_SNIPPET: i32 = 2;
+
+const UPDATE_REPO: &str = "lenkyes/CodeShelf";
+
+/// Shared runtime flags. Lives in Tauri state so the hotkey thread, the command
+/// handlers and the window lifecycle all observe the same values.
+#[derive(Default)]
+struct RuntimeState {
+    quick_search_hotkey: AtomicBool,
+    new_snippet_hotkey: AtomicBool,
+    quick_search_ready: AtomicBool,
+    main_ready: AtomicBool,
+    pending_new_snippet: AtomicBool,
+}
+
+#[derive(Serialize, Clone)]
+struct HotkeyStatus {
+    quick_search: bool,
+    new_snippet: bool,
+}
+
+impl RuntimeState {
+    fn hotkeys(&self) -> HotkeyStatus {
+        HotkeyStatus {
+            quick_search: self.quick_search_hotkey.load(Ordering::Relaxed),
+            new_snippet: self.new_snippet_hotkey.load(Ordering::Relaxed),
+        }
+    }
+}
+
+#[derive(Serialize, Clone)]
+struct StoredFile {
+    name: String,
+    path: String,
+    bytes: u64,
+    modified_ms: u64,
+}
+
+#[derive(Serialize, Clone)]
+struct AppInfo {
+    version: String,
+    exe_path: String,
+    backup_folder: String,
+    export_folder: String,
+}
+
+#[derive(Serialize, Clone)]
+struct UpdateInfo {
+    current: String,
+    latest: String,
+    available: bool,
+    notes: String,
+    published_at: String,
+    asset_name: String,
+    asset_url: String,
+    asset_size: u64,
+    page_url: String,
+}
+
+#[derive(Serialize, Clone)]
+struct UpdateProgress {
+    received: u64,
+    total: u64,
+    done: bool,
+}
+
+// ----------------------------------------------------------------------------
+// Window helpers
+// ----------------------------------------------------------------------------
 
 fn show_main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     let main = app
@@ -12,6 +92,11 @@ fn show_main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
         .ok_or("CodeShelf's main window is unavailable")?;
     main.unminimize().map_err(|error| error.to_string())?;
     main.show().map_err(|error| error.to_string())?;
+    #[cfg(windows)]
+    if let Ok(handle) = main.hwnd() {
+        // SAFETY: the window belongs to this process and is alive for the call.
+        unsafe { force_foreground(handle.0 as *mut std::ffi::c_void, false) };
+    }
     main.set_focus().map_err(|error| error.to_string())?;
     Ok(main)
 }
@@ -21,89 +106,259 @@ fn show_quick_search_window(app: &AppHandle) -> Result<(), String> {
         .get_webview_window(QUICK_SEARCH_WINDOW)
         .ok_or("The quick search window is unavailable")?;
     search.show().map_err(|error| error.to_string())?;
+    // Keep it above fullscreen apps, then hand it the keyboard.
+    let _ = search.set_always_on_top(true);
+    #[cfg(windows)]
+    if let Ok(handle) = search.hwnd() {
+        // SAFETY: the window belongs to this process and is alive for the call.
+        unsafe { force_foreground(handle.0 as *mut std::ffi::c_void, true) };
+    }
     search.set_focus().map_err(|error| error.to_string())?;
-    // Give keyboard focus to WebView2 as well as its native host window.
-    search
-        .as_ref()
-        .set_focus()
-        .map_err(|error| error.to_string())?;
-    app.emit_to(QUICK_SEARCH_WINDOW, "quick-search-open", ())
-        .map_err(|error| error.to_string())
+    let _ = app.emit_to(QUICK_SEARCH_WINDOW, "quick-search-open", ());
+    Ok(())
 }
+
+/// Ctrl+Shift+Z behaves like a launcher: it toggles a focused panel away and
+/// always re-activates a panel that is visible but in the background.
+fn toggle_quick_search(app: &AppHandle) -> Result<(), String> {
+    let search = app
+        .get_webview_window(QUICK_SEARCH_WINDOW)
+        .ok_or("The quick search window is unavailable")?;
+    let visible = search.is_visible().unwrap_or(false);
+    let focused = search.is_focused().unwrap_or(false);
+    if visible && focused {
+        return search.hide().map_err(|error| error.to_string());
+    }
+    show_quick_search_window(app)
+}
+
+fn open_new_snippet(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<Arc<RuntimeState>>();
+    // The webview acknowledges the request through `take_pending_new_snippet`,
+    // which keeps a hotkey pressed during startup from creating two snippets.
+    state.pending_new_snippet.store(true, Ordering::SeqCst);
+    show_main_window(app)?;
+    if state.main_ready.load(Ordering::Relaxed) {
+        let _ = app.emit_to(MAIN_WINDOW, "new-snippet", ());
+    }
+    Ok(())
+}
+
+/// Windows refuses `SetForegroundWindow` for background processes in many cases
+/// (another app owns the foreground lock). Attaching to the foreground thread's
+/// input queue lifts that restriction, which is what made Ctrl+Shift+Z look like
+/// it "sometimes does nothing".
+#[cfg(windows)]
+unsafe fn force_foreground(hwnd: *mut std::ffi::c_void, keep_topmost: bool) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, SetForegroundWindow,
+        SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_SHOWWINDOW, SW_RESTORE,
+    };
+
+    let target = hwnd as HWND;
+    if target.is_null() {
+        return;
+    }
+    if IsIconic(target) != 0 {
+        ShowWindow(target, SW_RESTORE);
+    }
+
+    let foreground = GetForegroundWindow();
+    let mut attached: u32 = 0;
+    if !foreground.is_null() && foreground != target {
+        let foreground_thread = GetWindowThreadProcessId(foreground, std::ptr::null_mut());
+        let current_thread = GetCurrentThreadId();
+        if foreground_thread != 0
+            && foreground_thread != current_thread
+            && AttachThreadInput(current_thread, foreground_thread, 1) != 0
+        {
+            attached = foreground_thread;
+        }
+    }
+
+    SetForegroundWindow(target);
+    BringWindowToTop(target);
+    if attached != 0 {
+        AttachThreadInput(GetCurrentThreadId(), attached, 0);
+    }
+
+    // A short topmost nudge also pulls the panel in front of fullscreen windows.
+    SetWindowPos(
+        target,
+        HWND_TOPMOST,
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE,
+    );
+    if !keep_topmost {
+        SetWindowPos(
+            target,
+            HWND_NOTOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE,
+        );
+    }
+    SetForegroundWindow(target);
+}
+
+// ----------------------------------------------------------------------------
+// Global hotkeys
+// ----------------------------------------------------------------------------
 
 #[cfg(windows)]
-fn register_global_hotkey(app: AppHandle) -> bool {
-    use std::{ptr::null_mut, sync::mpsc, thread};
+fn spawn_hotkey_listener(app: AppHandle, state: Arc<RuntimeState>) {
+    use std::{ptr::null_mut, thread};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, UnregisterHotKey, VK_Z,
+        RegisterHotKey, UnregisterHotKey, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_X, VK_Z,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, WM_HOTKEY,
+        DispatchMessageW, MSG, MsgWaitForMultipleObjectsEx, PM_NOREMOVE, PM_REMOVE, PeekMessageW,
+        QS_ALLINPUT, TranslateMessage, WM_HOTKEY, WM_QUIT,
     };
 
-    const HOTKEY_ID: i32 = 1;
-    let (sender, receiver) = mpsc::sync_channel(1);
-    let listener = thread::Builder::new()
-        .name("codeshelf-global-hotkey".to_owned())
-        .spawn(move || {
-            let mut message = MSG::default();
-            // A thread-level hotkey posts WM_HOTKEY to this thread's own queue.
-            let registered = unsafe {
-                PeekMessageW(&mut message, null_mut(), 0, 0, PM_NOREMOVE);
-                RegisterHotKey(
-                    null_mut(),
-                    HOTKEY_ID,
-                    MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
-                    u32::from(VK_Z),
-                ) != 0
-            };
-            let _ = sender.send(registered);
-            if !registered {
-                return;
-            }
+    const MWMO_INPUT_AVAILABLE: u32 = 0x0004;
 
-            while unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } > 0 {
-                if message.message != WM_HOTKEY || message.wParam != HOTKEY_ID as usize {
-                    continue;
+    const RETRY_DELAY_MS: u32 = 5_000;
+
+    let spawned = thread::Builder::new()
+        .name("codeshelf-hotkeys".to_owned())
+        .spawn(move || unsafe {
+            let mut message = MSG::default();
+            // Registers a message queue for this thread so RegisterHotKey can post WM_HOTKEY.
+            PeekMessageW(&mut message, null_mut(), 0, 0, PM_NOREMOVE);
+
+            loop {
+                let mut missing = false;
+
+                if !state.quick_search_hotkey.load(Ordering::Relaxed) {
+                    let ok = RegisterHotKey(
+                        null_mut(),
+                        HOTKEY_QUICK_SEARCH,
+                        MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
+                        u32::from(VK_Z),
+                    ) != 0;
+                    if ok {
+                        state.quick_search_hotkey.store(true, Ordering::Relaxed);
+                        let _ = app.emit_to(MAIN_WINDOW, "hotkeys-changed", state.hotkeys());
+                    }
+                    missing |= !ok;
                 }
-                let handle = app.clone();
-                if app
-                    .run_on_main_thread(move || {
-                        if let Err(error) = show_quick_search_window(&handle) {
-                            eprintln!("{error}");
+
+                if !state.new_snippet_hotkey.load(Ordering::Relaxed) {
+                    let ok = RegisterHotKey(
+                        null_mut(),
+                        HOTKEY_NEW_SNIPPET,
+                        MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
+                        u32::from(VK_X),
+                    ) != 0;
+                    if ok {
+                        state.new_snippet_hotkey.store(true, Ordering::Relaxed);
+                        let _ = app.emit_to(MAIN_WINDOW, "hotkeys-changed", state.hotkeys());
+                    }
+                    missing |= !ok;
+                }
+
+                let all_registered = state.quick_search_hotkey.load(Ordering::Relaxed)
+                    && state.new_snippet_hotkey.load(Ordering::Relaxed);
+                let timeout = if missing || !all_registered { RETRY_DELAY_MS } else { u32::MAX };
+
+                MsgWaitForMultipleObjectsEx(0, null_mut(), timeout, QS_ALLINPUT, MWMO_INPUT_AVAILABLE);
+
+                loop {
+                    if PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) == 0 {
+                        break;
+                    }
+                    if message.message == WM_QUIT {
+                        UnregisterHotKey(null_mut(), HOTKEY_QUICK_SEARCH);
+                        UnregisterHotKey(null_mut(), HOTKEY_NEW_SNIPPET);
+                        return;
+                    }
+                    if message.message == WM_HOTKEY {
+                        match message.wParam as i32 {
+                            HOTKEY_QUICK_SEARCH => {
+                                let handle = app.clone();
+                                let _ = app.run_on_main_thread(move || {
+                                    if let Err(error) = toggle_quick_search(&handle) {
+                                        eprintln!("{error}");
+                                    }
+                                });
+                            }
+                            HOTKEY_NEW_SNIPPET => {
+                                let handle = app.clone();
+                                let _ = app.run_on_main_thread(move || {
+                                    if let Err(error) = open_new_snippet(&handle) {
+                                        eprintln!("{error}");
+                                    }
+                                });
+                            }
+                            _ => {}
                         }
-                    })
-                    .is_err()
-                {
-                    break;
+                        continue;
+                    }
+                    TranslateMessage(&message);
+                    DispatchMessageW(&message);
                 }
             }
-            unsafe { UnregisterHotKey(null_mut(), HOTKEY_ID) };
         });
-    listener.is_ok() && receiver.recv().unwrap_or(false)
+
+    if let Err(error) = spawned {
+        eprintln!("Could not start the CodeShelf hotkey listener: {error}");
+    }
 }
 
-fn create_tray(app: &AppHandle, hotkey_registered: bool) -> tauri::Result<()> {
+// ----------------------------------------------------------------------------
+// Tray
+// ----------------------------------------------------------------------------
+
+fn create_tray(app: &AppHandle, state: &RuntimeState) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
     let open = MenuItem::with_id(app, "open-library", "Open CodeShelf", true, None::<&str>)?;
-    let search_label = if hotkey_registered {
-        "Quick Search (Ctrl+Shift+Z)"
-    } else {
-        "Quick Search"
-    };
-    let search = MenuItem::with_id(app, "quick-search", search_label, true, None::<&str>)?;
+    let new_snippet = MenuItem::with_id(
+        app,
+        "new-snippet",
+        if state.new_snippet_hotkey.load(Ordering::Relaxed) {
+            "New Snippet (Ctrl+Shift+X)"
+        } else {
+            "New Snippet"
+        },
+        true,
+        None::<&str>,
+    )?;
+    let search = MenuItem::with_id(
+        app,
+        "quick-search",
+        if state.quick_search_hotkey.load(Ordering::Relaxed) {
+            "Quick Search (Ctrl+Shift+Z)"
+        } else {
+            "Quick Search"
+        },
+        true,
+        None::<&str>,
+    )?;
     let divider = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Quit CodeShelf", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &search, &divider, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &new_snippet, &search, &divider, &quit])?;
+
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip("CodeShelf")
+        .tooltip("CodeShelf — Ctrl+Shift+Z to search, Ctrl+Shift+X for a new snippet")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open-library" => {
                 let _ = show_main_window(app);
+            }
+            "new-snippet" => {
+                let _ = open_new_snippet(app);
             }
             "quick-search" => {
                 let _ = show_quick_search_window(app);
@@ -128,14 +383,414 @@ fn create_tray(app: &AppHandle, hotkey_registered: bool) -> tauri::Result<()> {
     Ok(())
 }
 
+// ----------------------------------------------------------------------------
+// Local files: backups and library transfer
+// ----------------------------------------------------------------------------
+
+fn home_join(folder: &str) -> Option<PathBuf> {
+    let profile = std::env::var("USERPROFILE")
+        .ok()
+        .or_else(|| std::env::var("HOME").ok())?;
+    let base = Path::new(&profile);
+    let documents = base.join("Documents");
+    let root = if documents.is_dir() {
+        documents
+    } else if base.is_dir() {
+        base.to_path_buf()
+    } else {
+        return None;
+    };
+    Some(root.join("CodeShelf").join(folder))
+}
+
+fn ensure_dir(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path).map_err(|error| format!("Could not create {}: {error}", path.display()))
+}
+
+fn backup_folder() -> Result<PathBuf, String> {
+    let folder = home_join("backups").ok_or("Could not locate the user profile")?;
+    ensure_dir(&folder)?;
+    Ok(folder)
+}
+
+fn export_folder() -> Result<PathBuf, String> {
+    let folder = home_join("exports").ok_or("Could not locate the user profile")?;
+    ensure_dir(&folder)?;
+    Ok(folder)
+}
+
+fn stamp() -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    // Convert to a readable UTC timestamp without pulling in a date crate.
+    let (days, seconds) = (now / 86_400, now % 86_400);
+    let (year, month, day) = civil_from_days(days as i64);
+    let (hour, minute, second) = (seconds / 3600, (seconds % 3600) / 60, seconds % 60);
+    format!("{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}")
+}
+
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+fn describe(path: &Path) -> Result<StoredFile, String> {
+    let metadata = std::fs::metadata(path).map_err(|error| error.to_string())?;
+    let modified_ms = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or_default();
+    Ok(StoredFile {
+        name: path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "codeshelf.json".to_string()),
+        path: path.to_string_lossy().to_string(),
+        bytes: metadata.len(),
+        modified_ms,
+    })
+}
+
+fn write_in(folder: PathBuf, prefix: &str, contents: &str) -> Result<StoredFile, String> {
+    ensure_dir(&folder)?;
+    let path = folder.join(format!("{prefix}-{}.json", stamp()));
+    std::fs::write(&path, contents).map_err(|error| format!("Could not write {}: {error}", path.display()))?;
+    describe(&path)
+}
+
 #[tauri::command]
-fn global_hotkey_available(registration: tauri::State<HotkeyRegistration>) -> bool {
-    registration.0
+fn backup_library(contents: String) -> Result<StoredFile, String> {
+    write_in(backup_folder()?, "codeshelf-backup", &contents)
+}
+
+#[tauri::command]
+fn export_library(contents: String) -> Result<StoredFile, String> {
+    write_in(export_folder()?, "codeshelf-library", &contents)
+}
+
+#[tauri::command]
+fn list_backups() -> Result<Vec<StoredFile>, String> {
+    let folder = backup_folder()?;
+    let mut files: Vec<StoredFile> = std::fs::read_dir(&folder)
+        .map_err(|error| error.to_string())?
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")))
+        .filter_map(|path| describe(&path).ok())
+        .collect();
+    files.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+    Ok(files)
+}
+
+#[tauri::command]
+fn read_text_file(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|error| format!("Could not read {path}: {error}"))
+}
+
+#[tauri::command]
+fn write_text_file(path: String, contents: String) -> Result<StoredFile, String> {
+    let target = PathBuf::from(&path);
+    if let Some(parent) = target.parent() {
+        ensure_dir(parent)?;
+    }
+    std::fs::write(&target, contents).map_err(|error| format!("Could not write {path}: {error}"))?;
+    describe(&target)
+}
+
+#[tauri::command]
+fn delete_file(path: String) -> Result<(), String> {
+    std::fs::remove_file(&path).map_err(|error| format!("Could not delete {path}: {error}"))
+}
+
+#[tauri::command]
+fn app_info(app: AppHandle) -> AppInfo {
+    AppInfo {
+        version: app.package_info().version.to_string(),
+        exe_path: std::env::current_exe()
+            .map(|path| path.to_string_lossy().to_string())
+            .unwrap_or_default(),
+        backup_folder: backup_folder()
+            .map(|path| path.to_string_lossy().to_string())
+            .unwrap_or_default(),
+        export_folder: export_folder()
+            .map(|path| path.to_string_lossy().to_string())
+            .unwrap_or_default(),
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Updates
+// ----------------------------------------------------------------------------
+
+fn github_token() -> Option<String> {
+    std::env::var("CODESHELF_GITHUB_TOKEN")
+        .ok()
+        .filter(|token| !token.trim().is_empty())
+}
+
+#[cfg(windows)]
+fn curl_binary() -> PathBuf {
+    let system = PathBuf::from(r"C:\Windows\System32\curl.exe");
+    if system.is_file() {
+        return system;
+    }
+    PathBuf::from("curl.exe")
+}
+
+fn curl_json(url: &str) -> Result<String, String> {
+    let mut command = Command::new(curl_binary());
+    command.args(["--silent", "--show-error", "--fail", "--location", "--max-time", "25"]);
+    command.args(["-H", "Accept: application/vnd.github+json"]);
+    command.args(["-H", "User-Agent: CodeShelf"]);
+    if let Some(token) = github_token() {
+        command.args(["-H", &format!("Authorization: Bearer {token}")]);
+    }
+    command.arg(url);
+    let output = command.output().map_err(|error| format!("Could not run curl: {error}"))?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if message.contains("404") {
+            "The release feed returned 404. The GitHub repository is private or has no release yet — set CODESHELF_GITHUB_TOKEN before starting CodeShelf to allow updates from a private repository.".to_string()
+        } else if message.is_empty() {
+            "The update server could not be reached".to_string()
+        } else {
+            message
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+fn parse_version(value: &str) -> Vec<u64> {
+    value
+        .trim_start_matches(['v', 'V'])
+        .split(['-', '+'])
+        .next()
+        .unwrap_or("")
+        .split('.')
+        .map(|part| part.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+fn is_newer(latest: &str, current: &str) -> bool {
+    let mut left = parse_version(latest);
+    let mut right = parse_version(current);
+    left.resize(3, 0);
+    right.resize(3, 0);
+    left > right
+}
+
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<UpdateInfo, String> {
+    let current = app.package_info().version.to_string();
+    let body = curl_json(&format!(
+        "https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
+    ))?;
+    let release: serde_json::Value =
+        serde_json::from_str(&body).map_err(|error| format!("Unexpected update response: {error}"))?;
+    let tag = release
+        .get("tag_name")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default()
+        .to_string();
+    if tag.is_empty() {
+        return Err("The latest release has no version tag".to_string());
+    }
+    let assets = release
+        .get("assets")
+        .and_then(|value| value.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let asset = assets
+        .iter()
+        .find(|asset| {
+            asset
+                .get("name")
+                .and_then(|value| value.as_str())
+                .is_some_and(|name| name.to_ascii_lowercase().ends_with(".exe"))
+        })
+        .or_else(|| assets.first());
+    let asset_name = asset
+        .and_then(|value| value.get("name"))
+        .and_then(|value| value.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let asset_url = asset
+        .and_then(|value| value.get("browser_download_url"))
+        .and_then(|value| value.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let asset_size = asset
+        .and_then(|value| value.get("size"))
+        .and_then(|value| value.as_u64())
+        .unwrap_or_default();
+    Ok(UpdateInfo {
+        available: is_newer(&tag, &current),
+        current,
+        latest: tag,
+        notes: release
+            .get("body")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        published_at: release
+            .get("published_at")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        asset_name,
+        asset_url,
+        asset_size,
+        page_url: release
+            .get("html_url")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string(),
+    })
+}
+
+#[tauri::command]
+async fn download_update(app: AppHandle, url: String, file_name: String, size: u64) -> Result<String, String> {
+    let folder = std::env::temp_dir().join("codeshelf-update");
+    ensure_dir(&folder)?;
+    let safe_name = if file_name.to_ascii_lowercase().ends_with(".exe") {
+        file_name
+    } else {
+        "CodeShelf-Portable.exe".to_string()
+    };
+    let target = folder.join(safe_name);
+    let _ = std::fs::remove_file(&target);
+
+    let mut command = Command::new(curl_binary());
+    command.args(["--silent", "--show-error", "--fail", "--location", "--retry", "2"]);
+    command.args(["-H", "User-Agent: CodeShelf"]);
+    if let Some(token) = github_token() {
+        command.args(["-H", &format!("Authorization: Bearer {token}")]);
+        command.args(["-H", "Accept: application/octet-stream"]);
+    }
+    command.arg("-o").arg(&target).arg(&url);
+    let mut child = command.spawn().map_err(|error| format!("Could not run curl: {error}"))?;
+
+    let progress_app = app.clone();
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            if !status.success() {
+                let _ = std::fs::remove_file(&target);
+                return Err("The update download did not complete".to_string());
+            }
+            break;
+        }
+        let received = std::fs::metadata(&target).map(|meta| meta.len()).unwrap_or(0);
+        let _ = progress_app.emit_to(
+            MAIN_WINDOW,
+            "update-progress",
+            UpdateProgress {
+                received,
+                total: size,
+                done: false,
+            },
+        );
+        std::thread::sleep(Duration::from_millis(220));
+    }
+
+    let received = std::fs::metadata(&target).map(|meta| meta.len()).unwrap_or(0);
+    let _ = app.emit_to(
+        MAIN_WINDOW,
+        "update-progress",
+        UpdateProgress {
+            received,
+            total: if size == 0 { received } else { size },
+            done: true,
+        },
+    );
+    if received == 0 {
+        return Err("The downloaded update file is empty".to_string());
+    }
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[cfg(windows)]
+fn run_hidden(program: &str, args: &[String]) -> std::io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    Command::new(program)
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+        .spawn()
+}
+
+/// Replaces the running executable with the downloaded one. Windows keeps a lock
+/// on a running image, so a small detached script waits for this process to exit,
+/// swaps the file and starts the new build.
+#[tauri::command]
+fn apply_update(app: AppHandle, path: String) -> Result<(), String> {
+    let current = std::env::current_exe().map_err(|error| error.to_string())?;
+    let pid = std::process::id();
+    let script = std::env::temp_dir().join("codeshelf-apply-update.cmd");
+    let contents = format!(
+        "@echo off\r\n\
+setlocal enableextensions\r\n\
+set \"CS_PID={pid}\"\r\n\
+set \"CS_TARGET={target}\"\r\n\
+set \"CS_SOURCE={source}\"\r\n\
+set /a CS_WAIT=0\r\n\
+:wait\r\n\
+tasklist /FI \"PID eq %CS_PID%\" 2>nul | find \"%CS_PID%\" >nul\r\n\
+if not errorlevel 1 (\r\n\
+  set /a CS_WAIT+=1\r\n\
+  if %CS_WAIT% GEQ 240 goto force\r\n\
+  ping -n 2 127.0.0.1 >nul\r\n\
+  goto wait\r\n\
+)\r\n\
+:force\r\n\
+if exist \"%CS_TARGET%.old\" del /f /q \"%CS_TARGET%.old\" >nul 2>&1\r\n\
+move /y \"%CS_TARGET%\" \"%CS_TARGET%.old\" >nul 2>&1\r\n\
+move /y \"%CS_SOURCE%\" \"%CS_TARGET%\" >nul 2>&1\r\n\
+start \"\" \"%CS_TARGET%\"\r\n\
+del \"%~f0\"\r\n",
+        pid = pid,
+        target = current.display(),
+        source = path,
+    );
+    std::fs::write(&script, contents).map_err(|error| format!("Could not stage the update: {error}"))?;
+    run_hidden("cmd", &[ "/c".to_string(), "start".to_string(), "".to_string(), "/min".to_string(), script.to_string_lossy().to_string() ])
+        .map_err(|error| format!("Could not start the updater: {error}"))?;
+
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(320));
+        handle.exit(0);
+    });
+    Ok(())
+}
+
+// ----------------------------------------------------------------------------
+// Commands used by the webview
+// ----------------------------------------------------------------------------
+
+#[tauri::command]
+fn hotkey_status(state: tauri::State<Arc<RuntimeState>>) -> HotkeyStatus {
+    state.hotkeys()
+}
+
+/// Kept for backwards compatibility with older frontends.
+#[tauri::command]
+fn global_hotkey_available(state: tauri::State<Arc<RuntimeState>>) -> bool {
+    state.quick_search_hotkey.load(Ordering::Relaxed)
 }
 
 #[tauri::command]
 fn show_quick_search(app: AppHandle) -> Result<(), String> {
-    show_quick_search_window(&app)
+    toggle_quick_search(&app)
 }
 
 #[tauri::command]
@@ -154,16 +809,65 @@ fn open_snippet(app: AppHandle, id: String) -> Result<(), String> {
     hide_quick_search(app)
 }
 
+#[tauri::command]
+fn window_ready(app: AppHandle, window: WebviewWindow, state: tauri::State<Arc<RuntimeState>>) {
+    match window.label() {
+        MAIN_WINDOW => {
+            state.main_ready.store(true, Ordering::Relaxed);
+            let _ = app.emit_to(MAIN_WINDOW, "hotkeys-changed", state.hotkeys());
+        }
+        QUICK_SEARCH_WINDOW => {
+            state.quick_search_ready.store(true, Ordering::Relaxed);
+            if window.is_visible().unwrap_or(false) {
+                let _ = app.emit_to(QUICK_SEARCH_WINDOW, "quick-search-open", ());
+            }
+        }
+        _ => {}
+    }
+}
+
+#[tauri::command]
+fn take_pending_new_snippet(state: tauri::State<Arc<RuntimeState>>) -> bool {
+    state.pending_new_snippet.swap(false, Ordering::SeqCst)
+}
+
+#[cfg(windows)]
+fn spawn_reveal(target: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    Command::new("explorer.exe")
+        .arg(format!("/select,{}", target.display()))
+        .creation_flags(0x0800_0000)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(not(windows))]
+fn spawn_reveal(_target: &Path) -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+fn reveal_in_folder(path: String) -> Result<(), String> {
+    let target = PathBuf::from(&path);
+    if !target.exists() {
+        return Err(format!("{path} does not exist"));
+    }
+    spawn_reveal(&target)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            let state = Arc::new(RuntimeState::default());
+            app.manage(state.clone());
+
             #[cfg(windows)]
-            let registered = register_global_hotkey(app.handle().clone());
-            #[cfg(not(windows))]
-            let registered = false;
-            app.manage(HotkeyRegistration(registered));
-            if let Err(error) = create_tray(app.handle(), registered) {
+            spawn_hotkey_listener(app.handle().clone(), state.clone());
+
+            if let Err(error) = create_tray(app.handle(), &state) {
                 eprintln!("Could not create the CodeShelf tray icon: {error}");
             }
             Ok(())
@@ -171,9 +875,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                if window.label() == MAIN_WINDOW
-                    && window.app_handle().tray_by_id(TRAY_ID).is_none()
-                {
+                if window.label() == MAIN_WINDOW && window.app_handle().tray_by_id(TRAY_ID).is_none() {
                     window.app_handle().exit(0);
                 } else {
                     let _ = window.hide();
@@ -181,10 +883,24 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            hotkey_status,
             global_hotkey_available,
             show_quick_search,
             hide_quick_search,
-            open_snippet
+            open_snippet,
+            window_ready,
+            take_pending_new_snippet,
+            reveal_in_folder,
+            app_info,
+            backup_library,
+            export_library,
+            list_backups,
+            read_text_file,
+            write_text_file,
+            delete_file,
+            check_update,
+            download_update,
+            apply_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running CodeShelf");
