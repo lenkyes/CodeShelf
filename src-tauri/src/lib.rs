@@ -31,6 +31,8 @@ struct RuntimeState {
     pending_new_snippet: AtomicBool,
     /// Interface language of the tray menu: false = English, true = 简体中文.
     chinese: AtomicBool,
+    /// Optional GitHub access token entered in Settings → Updates (for private repositories).
+    github_token: std::sync::Mutex<Option<String>>,
 }
 
 #[derive(Serialize, Clone)]
@@ -544,7 +546,17 @@ fn app_info(app: AppHandle) -> AppInfo {
 // Updates
 // ----------------------------------------------------------------------------
 
-fn github_token() -> Option<String> {
+/// Token from Settings → Updates wins; the CODESHELF_GITHUB_TOKEN environment
+/// variable remains as a fallback for scripted or managed deployments.
+fn resolve_github_token(state: &RuntimeState) -> Option<String> {
+    if let Ok(guard) = state.github_token.lock() {
+        if let Some(token) = guard.as_ref() {
+            let trimmed = token.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
     std::env::var("CODESHELF_GITHUB_TOKEN")
         .ok()
         .filter(|token| !token.trim().is_empty())
@@ -559,22 +571,25 @@ fn curl_binary() -> PathBuf {
     PathBuf::from("curl.exe")
 }
 
-fn curl_json(url: &str) -> Result<String, String> {
+fn curl_json(url: &str, token: Option<&str>) -> Result<String, String> {
     let mut command = Command::new(curl_binary());
     command.args(["--silent", "--show-error", "--fail", "--location", "--max-time", "25"]);
     command.args(["-H", "Accept: application/vnd.github+json"]);
     command.args(["-H", "User-Agent: CodeShelf"]);
-    if let Some(token) = github_token() {
+    if let Some(token) = token {
         command.args(["-H", &format!("Authorization: Bearer {token}")]);
     }
     command.arg(url);
     let output = command.output().map_err(|error| format!("Could not run curl: {error}"))?;
     if !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        // Stable codes so the interface can show a localized explanation.
         return Err(if message.contains("404") {
-            "The release feed returned 404. The GitHub repository is private or has no release yet — set CODESHELF_GITHUB_TOKEN before starting CodeShelf to allow updates from a private repository.".to_string()
+            "update-not-found".to_string()
+        } else if message.contains(" 401") || message.contains(" 403") {
+            "update-unauthorized".to_string()
         } else if message.is_empty() {
-            "The update server could not be reached".to_string()
+            "update-unreachable".to_string()
         } else {
             message
         });
@@ -602,11 +617,13 @@ fn is_newer(latest: &str, current: &str) -> bool {
 }
 
 #[tauri::command]
-async fn check_update(app: AppHandle) -> Result<UpdateInfo, String> {
+async fn check_update(app: AppHandle, state: tauri::State<'_, Arc<RuntimeState>>) -> Result<UpdateInfo, String> {
     let current = app.package_info().version.to_string();
-    let body = curl_json(&format!(
-        "https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
-    ))?;
+    let token = resolve_github_token(&state);
+    let body = curl_json(
+        &format!("https://api.github.com/repos/{UPDATE_REPO}/releases/latest"),
+        token.as_deref(),
+    )?;
     let release: serde_json::Value =
         serde_json::from_str(&body).map_err(|error| format!("Unexpected update response: {error}"))?;
     let tag = release
@@ -671,7 +688,13 @@ async fn check_update(app: AppHandle) -> Result<UpdateInfo, String> {
 }
 
 #[tauri::command]
-async fn download_update(app: AppHandle, url: String, file_name: String, size: u64) -> Result<String, String> {
+async fn download_update(
+    app: AppHandle,
+    state: tauri::State<'_, Arc<RuntimeState>>,
+    url: String,
+    file_name: String,
+    size: u64,
+) -> Result<String, String> {
     let folder = std::env::temp_dir().join("codeshelf-update");
     ensure_dir(&folder)?;
     let safe_name = if file_name.to_ascii_lowercase().ends_with(".exe") {
@@ -685,7 +708,8 @@ async fn download_update(app: AppHandle, url: String, file_name: String, size: u
     let mut command = Command::new(curl_binary());
     command.args(["--silent", "--show-error", "--fail", "--location", "--retry", "2"]);
     command.args(["-H", "User-Agent: CodeShelf"]);
-    if let Some(token) = github_token() {
+    let token = resolve_github_token(&state);
+    if let Some(token) = token.as_deref() {
         command.args(["-H", &format!("Authorization: Bearer {token}")]);
         command.args(["-H", "Accept: application/octet-stream"]);
     }
@@ -697,7 +721,7 @@ async fn download_update(app: AppHandle, url: String, file_name: String, size: u
         if let Ok(Some(status)) = child.try_wait() {
             if !status.success() {
                 let _ = std::fs::remove_file(&target);
-                return Err("The update download did not complete".to_string());
+                return Err("update-download-failed".to_string());
             }
             break;
         }
@@ -858,6 +882,17 @@ fn set_language(app: AppHandle, state: tauri::State<Arc<RuntimeState>>, lang: St
     }
 }
 
+/// Stores (or clears, with an empty string) the GitHub token used for update
+/// checks and downloads against a private repository. The value is kept in
+/// memory only; the interface persists it locally and re-sends it on start.
+#[tauri::command]
+fn set_github_token(state: tauri::State<Arc<RuntimeState>>, token: String) {
+    let trimmed = token.trim().to_string();
+    if let Ok(mut guard) = state.github_token.lock() {
+        *guard = if trimmed.is_empty() { None } else { Some(trimmed) };
+    }
+}
+
 #[cfg(windows)]
 fn spawn_reveal(target: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
@@ -918,6 +953,7 @@ pub fn run() {
             window_ready,
             take_pending_new_snippet,
             set_language,
+            set_github_token,
             reveal_in_folder,
             app_info,
             backup_library,

@@ -47,7 +47,7 @@ CodeShelf 是一个面向 Windows 的本地代码片段库，采用 Tauri 2、Re
 
 - 有新版时显示版本说明，点击 **Download & install** 下载 `CodeShelf-Portable.exe`，随后自动退出、替换当前 exe 并重启到新版本（旧文件保留为 `.old`）。
 - 0.1.0 的用户升级到 0.1.1 后即可使用此功能；之后每次发布新版本都会在应用内收到提示。
-- 更新接口匿名访问 GitHub API。如果仓库是私有的，需要在启动 CodeShelf 前设置环境变量 `CODESHELF_GITHUB_TOKEN`（带 `repo` 读取权限的令牌），否则会提示无法访问更新服务器。
+- 更新接口匿名访问 GitHub API。**如果仓库是私有的**，在 **Settings → Updates → GitHub access token（可选）** 中填入一个能读取该仓库的令牌（Fine-grained token，给 Contents 设 Read-only 即可）并点 **Save token**，之后检查更新、下载更新都会自动带上它；令牌只保存在本机（WebView 本地存储），可在同一位置点 **Clear token** 清除。也可以用环境变量 `CODESHELF_GITHUB_TOKEN` 作为兜底。
 
 ## 开发与构建
 

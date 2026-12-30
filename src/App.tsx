@@ -10,7 +10,7 @@ import hljs from "highlight.js/lib/common";
 import "highlight.js/styles/github-dark.css";
 import { isDesktop, listenInWindow } from "./desktop";
 import { dateLabel, languageClass, makeNewSnippet, readLibrary, STORE_KEY, type Snippet } from "./library";
-import { api, type AppInfo, type HotkeyStatus } from "./api";
+import { api, GITHUB_TOKEN_KEY, type AppInfo, type HotkeyStatus } from "./api";
 import { mergeLibrary, replaceLibrary } from "./transfer";
 import { useTransfer } from "./useTransfer";
 import { useI18n } from "./i18n";
@@ -36,7 +36,7 @@ function LibraryApp() {
   const [pane, setPane] = useState<"code" | "notes">("code");
   const [toast, setToast] = useState("");
   const [hotkeys, setHotkeys] = useState<HotkeyStatus | null>(null);
-  const [version, setVersion] = useState("0.1.2");
+  const [version, setVersion] = useState("0.1.3");
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [wrap, setWrap] = useState<boolean>(() => {
@@ -68,6 +68,11 @@ function LibraryApp() {
     if (!isDesktop) return;
     let active = true;
     void invoke("window_ready").catch(() => undefined);
+    // Hand a previously stored GitHub token to the Rust side right away.
+    try {
+      const storedToken = localStorage.getItem(GITHUB_TOKEN_KEY);
+      if (storedToken) void invoke("set_github_token", { token: storedToken }).catch(() => undefined);
+    } catch { /* storage may be unavailable */ }
     void api.hotkeyStatus().then((status) => { if (active) setHotkeys(status); }).catch(() => undefined);
     void api.appInfo().then((info) => { if (active) { setAppInfo(info); setVersion(info.version); } }).catch(() => undefined);
     const offHotkeys = listenInWindow<HotkeyStatus>("main", "hotkeys-changed", (status) => setHotkeys(status));
