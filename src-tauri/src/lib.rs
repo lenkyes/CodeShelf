@@ -34,8 +34,6 @@ struct RuntimeState {
     pending_new_snippet: AtomicBool,
     /// Interface language of the tray menu: false = English, true = 简体中文.
     chinese: AtomicBool,
-    /// Optional GitHub access token entered in Settings → Updates (for private repositories).
-    github_token: std::sync::Mutex<Option<String>>,
 }
 
 #[derive(Serialize, Clone)]
@@ -570,22 +568,6 @@ fn app_info(app: AppHandle) -> AppInfo {
 // Updates
 // ----------------------------------------------------------------------------
 
-/// Token from Settings → Updates wins; the CODESHELF_GITHUB_TOKEN environment
-/// variable remains as a fallback for scripted or managed deployments.
-fn resolve_github_token(state: &RuntimeState) -> Option<String> {
-    if let Ok(guard) = state.github_token.lock() {
-        if let Some(token) = guard.as_ref() {
-            let trimmed = token.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
-            }
-        }
-    }
-    std::env::var("CODESHELF_GITHUB_TOKEN")
-        .ok()
-        .filter(|token| !token.trim().is_empty())
-}
-
 #[cfg(windows)]
 fn curl_binary() -> PathBuf {
     let system = PathBuf::from(r"C:\Windows\System32\curl.exe");
@@ -595,14 +577,11 @@ fn curl_binary() -> PathBuf {
     PathBuf::from("curl.exe")
 }
 
-fn curl_json(url: &str, token: Option<&str>) -> Result<String, String> {
+fn curl_json(url: &str) -> Result<String, String> {
     let mut command = Command::new(curl_binary());
     command.args(["--silent", "--show-error", "--fail", "--location", "--max-time", "25"]);
     command.args(["-H", "Accept: application/vnd.github+json"]);
     command.args(["-H", "User-Agent: CodeShelf"]);
-    if let Some(token) = token {
-        command.args(["-H", &format!("Authorization: Bearer {token}")]);
-    }
     command.arg(url);
     let output = command.output().map_err(|error| format!("Could not run curl: {error}"))?;
     if !output.status.success() {
@@ -610,8 +589,8 @@ fn curl_json(url: &str, token: Option<&str>) -> Result<String, String> {
         // Stable codes so the interface can show a localized explanation.
         return Err(if message.contains("404") {
             "update-not-found".to_string()
-        } else if message.contains(" 401") || message.contains(" 403") {
-            "update-unauthorized".to_string()
+        } else if message.contains(" 403") || message.contains(" 429") {
+            "update-rate-limited".to_string()
         } else if message.is_empty() {
             "update-unreachable".to_string()
         } else {
@@ -641,13 +620,9 @@ fn is_newer(latest: &str, current: &str) -> bool {
 }
 
 #[tauri::command]
-async fn check_update(app: AppHandle, state: tauri::State<'_, Arc<RuntimeState>>) -> Result<UpdateInfo, String> {
+async fn check_update(app: AppHandle) -> Result<UpdateInfo, String> {
     let current = app.package_info().version.to_string();
-    let token = resolve_github_token(&state);
-    let body = curl_json(
-        &format!("https://api.github.com/repos/{UPDATE_REPO}/releases/latest"),
-        token.as_deref(),
-    )?;
+    let body = curl_json(&format!("https://api.github.com/repos/{UPDATE_REPO}/releases/latest"))?;
     let release: serde_json::Value =
         serde_json::from_str(&body).map_err(|error| format!("Unexpected update response: {error}"))?;
     let tag = release
@@ -719,7 +694,6 @@ async fn check_update(app: AppHandle, state: tauri::State<'_, Arc<RuntimeState>>
 #[tauri::command]
 async fn download_update(
     app: AppHandle,
-    state: tauri::State<'_, Arc<RuntimeState>>,
     url: String,
     asset_id: u64,
     file_name: String,
@@ -739,14 +713,9 @@ async fn download_update(
     command.args(["--silent", "--show-error", "--fail", "--location", "--retry", "2"]);
     command.args(["-H", "User-Agent: CodeShelf"]);
     command.args(["-H", "Accept: application/octet-stream"]);
-    let token = resolve_github_token(&state);
-    if let Some(token) = token.as_deref() {
-        command.args(["-H", &format!("Authorization: Bearer {token}")]);
-    }
-    // Private repositories answer 404 on the web "browser_download_url"; the
-    // REST asset endpoint with Accept: application/octet-stream redirects to a
-    // signed download URL that works with an access token (and also for public
-    // repositories, anonymously). Fall back to the plain URL if no id is known.
+    // The REST asset endpoint answers with a redirect to a signed download URL;
+    // it works anonymously for public repositories. Fall back to the plain
+    // release download URL if no asset id is known.
     let source = if asset_id > 0 {
         format!("https://api.github.com/repos/{UPDATE_REPO}/releases/assets/{asset_id}")
     } else {
@@ -922,17 +891,6 @@ fn set_language(app: AppHandle, state: tauri::State<Arc<RuntimeState>>, lang: St
     }
 }
 
-/// Stores (or clears, with an empty string) the GitHub token used for update
-/// checks and downloads against a private repository. The value is kept in
-/// memory only; the interface persists it locally and re-sends it on start.
-#[tauri::command]
-fn set_github_token(state: tauri::State<Arc<RuntimeState>>, token: String) {
-    let trimmed = token.trim().to_string();
-    if let Ok(mut guard) = state.github_token.lock() {
-        *guard = if trimmed.is_empty() { None } else { Some(trimmed) };
-    }
-}
-
 #[cfg(windows)]
 fn spawn_reveal(target: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
@@ -1071,7 +1029,6 @@ pub fn run() {
             window_ready,
             take_pending_new_snippet,
             set_language,
-            set_github_token,
             reveal_in_folder,
             app_info,
             backup_library,

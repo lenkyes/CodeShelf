@@ -228,17 +228,6 @@ button { color: inherit; }
 .language-option:hover { color: #4f5bc5; }
 .language-option.active { color: #4f5bc5; background: #fff; box-shadow: 0 1px 3px #252a3518; }
 
-/* ---- Update access token ---- */
-.token-box { margin-top: 14px; padding: 11px 12px; border: 1px solid #e6e9f2; border-radius: 9px; background: #fbfcfe; }
-.token-label { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; color: #4a5265; font-size: 10px; font-weight: 600; }
-.token-label svg { color: #7c85d6; }
-.token-row { display: flex; align-items: center; gap: 8px; }
-.token-input { flex: 1; min-width: 0; height: 31px; padding: 0 9px; border: 1px solid #dfe3ee; border-radius: 7px; outline: 0; color: #333a4a; background: #fff; font: 10px 'DM Mono', monospace; }
-.token-input:focus { border-color: #aab0ee; box-shadow: 0 0 0 3px #6c76db12; }
-.token-input::placeholder { color: #b1b4bd; }
-.token-clear { border: 0; padding: 0 4px; color: #8a90a0; background: transparent; font-size: 10px; cursor: pointer; text-decoration: underline; }
-.token-clear:hover { color: #4f5bc5; }
-
 /* ---- Boot splash & lock screen ---- */
 .boot-splash { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 100vh; color: #7b8194; background: #f5f6f8; font: 600 12px Manrope, sans-serif; letter-spacing: .2px; }
 .boot-mark { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 14px; color: #fff; background: #5865d9; box-shadow: 0 6px 18px #5865d933; }

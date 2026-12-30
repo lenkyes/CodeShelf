@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
-  Archive, Check, Database, Download, FolderOpen, Keyboard, KeyRound, Languages, RefreshCw,
+  Archive, Check, Database, Download, FolderOpen, Keyboard, Languages, RefreshCw,
   RotateCcw, Settings2, ShieldCheck, Trash2, Upload, X,
 } from "lucide-react";
-import { api, errorText, GITHUB_TOKEN_KEY, securityErrorText, updateErrorText, type AppInfo, type HotkeyStatus, type SecurityStatus, type StoredFile, type UpdateInfo, type UpdateProgress } from "./api";
+import { api, errorText, securityErrorText, updateErrorText, type AppInfo, type HotkeyStatus, type SecurityStatus, type StoredFile, type UpdateInfo, type UpdateProgress } from "./api";
 import { isDesktop } from "./desktop";
 import { useI18n } from "./i18n";
 import type { Transfer } from "./useTransfer";
@@ -40,12 +39,6 @@ export default function SettingsDialog({ version, hotkeys, info, transfer, onImp
   const [updateError, setUpdateError] = useState("");
   const [phase, setPhase] = useState<"idle" | "downloading" | "applying">("idle");
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
-  const [token, setToken] = useState(() => {
-    try { return localStorage.getItem(GITHUB_TOKEN_KEY) ?? ""; } catch { return ""; }
-  });
-  const [savedToken, setSavedToken] = useState(() => {
-    try { return Boolean(localStorage.getItem(GITHUB_TOKEN_KEY)); } catch { return false; }
-  });
   const [secForm, setSecForm] = useState<"none" | "enable" | "change" | "disable">("none");
   const [secCurrent, setSecCurrent] = useState("");
   const [secNext, setSecNext] = useState("");
@@ -110,35 +103,6 @@ export default function SettingsDialog({ version, hotkeys, info, transfer, onImp
       .catch(() => undefined);
     return () => { active = false; stop?.(); };
   }, []);
-
-  // Keep the Rust side in sync with the token that is stored on this device.
-  useEffect(() => {
-    if (!isDesktop) return;
-    void invoke("set_github_token", { token }).catch(() => undefined);
-  }, [token]);
-
-  async function saveToken() {
-    const clean = token.trim();
-    setToken(clean);
-    try {
-      if (clean) localStorage.setItem(GITHUB_TOKEN_KEY, clean);
-      else localStorage.removeItem(GITHUB_TOKEN_KEY);
-    } catch { /* storage may be unavailable */ }
-    setSavedToken(clean.length > 0);
-    if (isDesktop) await invoke("set_github_token", { token: clean }).catch(() => undefined);
-    setUpdate(null);
-    setUpdateError("");
-    await checkForUpdates();
-  }
-
-  async function clearToken() {
-    setToken("");
-    try { localStorage.removeItem(GITHUB_TOKEN_KEY); } catch { /* storage may be unavailable */ }
-    setSavedToken(false);
-    if (isDesktop) await invoke("set_github_token", { token: "" }).catch(() => undefined);
-    setUpdate(null);
-    setUpdateError("");
-  }
 
   async function backupNow() {
     if (busyBackup) return;
@@ -318,24 +282,6 @@ export default function SettingsDialog({ version, hotkeys, info, transfer, onImp
             <button className="secondary-button" onClick={() => { void checkForUpdates(); }} disabled={checking || !isDesktop || phase !== "idle"}><RefreshCw size={14} className={checking ? "spin" : undefined} />{checking ? t("settings.checking") : t("settings.checkUpdates")}</button>
           </div>
           {updateError && <p className="modal-warning">{updateError}</p>}
-          <div className="token-box">
-            <label className="token-label" htmlFor="cs-github-token"><KeyRound size={13} />{t("settings.tokenLabel")}</label>
-            <div className="token-row">
-              <input
-                id="cs-github-token"
-                className="token-input"
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                value={token}
-                onChange={(event) => setToken(event.target.value)}
-                placeholder={t("settings.tokenPlaceholder")}
-              />
-              <button className="secondary-button" onClick={() => { void saveToken(); }} disabled={checking || !isDesktop || phase !== "idle"}><KeyRound size={14} />{t("settings.tokenSave")}</button>
-              {savedToken && <button className="token-clear" onClick={() => { void clearToken(); }}>{t("settings.tokenClear")}</button>}
-            </div>
-            <p className="modal-note">{savedToken ? t("settings.tokenSaved") + " · " : ""}{t("settings.tokenNote")}</p>
-          </div>
           {update && !update.available && !updateError && <p className="modal-ok"><Check size={14} />{t("settings.latest", { version: update.current })}</p>}
           {update && update.available && phase === "idle" && <>
             <div className="update-notes">

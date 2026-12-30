@@ -10,7 +10,7 @@ import hljs from "highlight.js/lib/common";
 import "highlight.js/styles/github-dark.css";
 import { isDesktop, listenInWindow } from "./desktop";
 import { dateLabel, languageClass, makeNewSnippet, readLibrary, STORE_KEY, type Snippet } from "./library";
-import { api, GITHUB_TOKEN_KEY, type AppInfo, type HotkeyStatus, type SecurityStatus, type UnlockOutcome } from "./api";
+import { api, type AppInfo, type HotkeyStatus, type SecurityStatus, type UnlockOutcome } from "./api";
 import { mergeLibrary, replaceLibrary } from "./transfer";
 import { useTransfer } from "./useTransfer";
 import { useI18n } from "./i18n";
@@ -38,7 +38,7 @@ function LibraryApp() {
   const [pane, setPane] = useState<"code" | "notes">("code");
   const [toast, setToast] = useState("");
   const [hotkeys, setHotkeys] = useState<HotkeyStatus | null>(null);
-  const [version, setVersion] = useState("0.1.7");
+  const [version, setVersion] = useState("0.1.8");
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [extraFolders, setExtraFolders] = useState<string[]>(() => {
@@ -104,12 +104,10 @@ function LibraryApp() {
   useEffect(() => {
     if (!isDesktop) return;
     let active = true;
+    // Versions up to 0.1.7 could store a GitHub token locally; 0.1.8 no longer
+    // uses one, so drop any leftover credential from this device.
+    try { localStorage.removeItem("codeshelf.githubToken"); } catch { /* storage may be unavailable */ }
     void invoke("window_ready").catch(() => undefined);
-    // Hand a previously stored GitHub token to the Rust side right away.
-    try {
-      const storedToken = localStorage.getItem(GITHUB_TOKEN_KEY);
-      if (storedToken) void invoke("set_github_token", { token: storedToken }).catch(() => undefined);
-    } catch { /* storage may be unavailable */ }
     void api.hotkeyStatus().then((status) => { if (active) setHotkeys(status); }).catch(() => undefined);
     void api.appInfo().then((info) => { if (active) { setAppInfo(info); setVersion(info.version); } }).catch(() => undefined);
     const offHotkeys = listenInWindow<HotkeyStatus>("main", "hotkeys-changed", (status) => setHotkeys(status));

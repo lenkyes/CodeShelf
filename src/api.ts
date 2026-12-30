@@ -1,13 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { MessageKey } from "./i18n";
 
-/** localStorage key holding the optional GitHub token used for update checks. */
-export const GITHUB_TOKEN_KEY = "codeshelf.githubToken";
-
 /** Maps the stable update error codes from Rust to localized text. */
 export function updateErrorText(raw: string, t: (key: MessageKey) => string): string {
   if (raw === "update-not-found") return t("update.err.notFound");
-  if (raw === "update-unauthorized") return t("update.err.unauthorized");
+  if (raw === "update-rate-limited") return t("update.err.rateLimited");
   if (raw === "update-download-failed") return t("update.err.downloadFailed");
   if (raw === "update-unreachable") return t("update.err.unreachable");
   return raw;

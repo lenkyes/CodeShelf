@@ -1,89 +1,183 @@
+<div align="center">
+
 # CodeShelf
 
-CodeShelf 是一个面向 Windows 的本地代码片段库，采用 Tauri 2、React、TypeScript、Vite 和 Rust 构建。数据保存在本机的 WebView2 存储中，不上传任何内容。
+**A local-first code snippet library for Windows** — instant global search, one-click backups, a security-code lock and in-app updates.
 
-## 全局快捷键
+**English** · [简体中文](README.zh-CN.md)
 
-| 快捷键 | 作用 |
+[![Latest release](https://img.shields.io/github/v/release/lenkyes/CodeShelf?display_name=tag&style=flat-square)](https://github.com/lenkyes/CodeShelf/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/lenkyes/CodeShelf/total?style=flat-square)](https://github.com/lenkyes/CodeShelf/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4?style=flat-square)](#download-and-run)
+[![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%202-24C8D8?style=flat-square)](https://tauri.app)
+
+</div>
+
+---
+
+## Highlights
+
+- 🔍 **Global quick search** — press `Ctrl+Shift+Z` in any app to pop up a topmost search panel; type, hit `Enter`, and the snippet opens in CodeShelf. No account, no network.
+- ✨ **New snippet from anywhere** — `Ctrl+Shift+X` opens the main window with a fresh snippet and the caret already in the title field.
+- 📋 **One-key copy** — `Ctrl+Shift+C` copies the code of the snippet on screen.
+- 💾 **Backup, export & import** — one click writes a complete JSON backup; move to another PC and import it (with a merge/replace preview).
+- 🔐 **Security code** — lock CodeShelf behind a passcode. The library is encrypted at rest with a key derived from the code (Argon2id + AES-256-GCM).
+- 🔄 **In-app updates** — check GitHub Releases, read the notes, download and restart into the new version.
+- 🌍 **English / 简体中文** — switch language with one click; the first launch follows your system language.
+- 🪟 **Three-pane workspace** — folders, tags, favorites, recent and untagged views; syntax highlighting; Markdown notes; long-line wrapping with pinned line numbers.
+
+## Download and run
+
+1. Download **`CodeShelf-Portable.exe`** from the [latest release](https://github.com/lenkyes/CodeShelf/releases/latest).
+2. Double-click it. CodeShelf is portable — there is no installer, no admin prompt, no background service.
+
+**Requirements:** 64-bit Windows 10 or 11 with the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (already present on Windows 11 and up-to-date Windows 10).
+
+> Closing the main window keeps CodeShelf in the system tray so the global shortcuts keep working. Right-click the tray icon to reopen, create a snippet, open Quick Search, or quit.
+
+## Keyboard shortcuts
+
+| Shortcut | Where | Action |
+| --- | --- | --- |
+| `Ctrl+Shift+Z` | Anywhere | Show / hide the **Quick Search** panel (pressing it again while focused hides it) |
+| `Ctrl+Shift+X` | Anywhere | Open the main window with a new snippet ready to type |
+| `Ctrl+Shift+C` | Main window | **Quick copy** the code of the snippet on screen |
+| `Enter` | Quick Search | Open the highlighted snippet in the main window |
+| `Esc` | Quick Search | Hide the panel |
+| `Ctrl+N` | Main window | New snippet |
+| `Ctrl+F` | Main window | Focus the list search box |
+| `Ctrl+S` | Main window (editing) | Save the current edit |
+
+Global shortcuts (`Ctrl+Shift+Z`, `Ctrl+Shift+X`) are registered with Windows. If another app already owns one of them, CodeShelf keeps retrying every few seconds and **Settings → Keyboard shortcuts** shows whether each one is *Active* or *Unavailable*. The tray menu always works as a fallback.
+
+### Quick Search
+
+The Quick Search panel searches across titles, tags, folders, languages, descriptions, code and Markdown notes. Results update as you type; use `↑` / `↓` and `Enter`, or click a result. The panel always opens focused and resets to a clean state, even if it was hidden for a while.
+
+## Features
+
+### Library
+
+- Three-pane layout: library navigation, snippet list, detail editor.
+- Filter by **folder**, **tag**, **favorites**, **recently updated** and **untagged**.
+- Create folders from the sidebar (**+**) — a dialog lets you name them; a folder exists even while empty, and new snippets created while a folder is selected go straight into it.
+- Syntax-highlighted code view; **Wrap** toggle (on by default) so long lines wrap instead of scrolling; line numbers stay pinned on the left.
+- The snippet list, sidebar and detail pane each scroll on their own — a long library never stretches the window.
+- Markdown notes per snippet, usage counter, favorite flag.
+
+### Backup, export & import
+
+- **Back up now** — writes the whole library (snippets, folders, tags, notes, favorites) to `Documents\CodeShelf\backups\codeshelf-backup-<timestamp>.json`.
+- **Saved backups** — restore a backup (the current library is backed up automatically first) or delete it; **Open backup folder** jumps to the folder in Explorer.
+- **Export library…** — save a copy anywhere through the system *Save as* dialog.
+- **Import library…** — pick a `.json` file, preview what it contains (snippet / folder / tag counts, export date) and choose **Merge** (add new, update newer, skip duplicates by title + code) or **Replace**.
+- Moving to another PC: *Back up now* → copy the file → *Import library…* on the new machine.
+
+### Security code
+
+Set a code in **Settings → Security code**. Once enabled:
+
+- Every **new launch** of CodeShelf, and every time you reopen the main window after closing it to the tray, starts on the lock screen. The code is required to see your snippets.
+- While locked, `Ctrl+Shift+Z` / `Ctrl+Shift+X` do not reveal anything — they only bring the lock screen to the front.
+- Change the code, remove protection (both require the current code), or **Lock now** at any time; an optional hint is shown on the lock screen.
+
+How it resists poking around:
+
+| Layer | Implementation |
 | --- | --- |
-| **Ctrl+Shift+Z** | 在任意应用里置顶弹出 **Quick Search**；再按一次收起，**Esc** 也可以收起 |
-| **Ctrl+Shift+X** | 直接打开 CodeShelf 主窗口，并新建一个片段草稿，光标已经落在标题栏，可以直接填写内容 |
-| **Enter** | 在 Quick Search 中打开选中的片段 |
-| **Ctrl+Shift+C** | 在主窗口里一键复制当前片段（右侧详情）的代码；弹窗/编辑状态下不触发 |
+| Code storage | Only a random salt + **Argon2id** digest (19 MiB, 2 passes, 32 bytes) in `security.json`; comparison is constant-time in the Rust backend |
+| Data at rest | The library is encrypted as **AES-256-GCM** in `vault.json`; the key is derived from the code (Argon2id, separate salt) and only lives in process memory while unlocked. Enabling protection removes the plaintext WebView storage |
+| Brute force | 5 wrong attempts → 30 s lock-out, doubling each round (max 10 min); the counter is persisted in `lockout.json` and survives restarts |
+| Enforcement | Locked state is held in Rust: `vault_load` / `vault_save` refuse to run, and the global hotkeys are parked on the lock screen |
 
-关闭主窗口会把应用留在 Windows 托盘，快捷键仍然可用。右键托盘图标可以打开主窗口、新建片段、打开 Quick Search 或完全退出。
+> **Limits, stated plainly:** this protects your snippets from someone who opens your PC or browses the files. It is a local client-side lock — it cannot stop an administrator who patches the binary or dumps process memory. **If you forget the code the data cannot be recovered** (delete `security.json` and `vault.json` to start empty). Backups and exports are plain JSON files wherever you save them, so store them carefully.
 
-### 关于快捷键偶尔无响应
+### Updates
 
-0.1.1 修复了 Ctrl+Shift+Z 偶尔"按了没反应"的问题：
+**Settings → Updates → Check for updates** reads the latest GitHub Release (anonymous, no GitHub account needed) and shows the version and release notes. **Download & install** fetches `CodeShelf-Portable.exe` to the temp folder, verifies its size, replaces the running executable (the old one is kept as `.old`) and restarts into the new version.
 
-- 弹出窗口时主动抢回前台焦点（Windows 前台锁会让后台进程的置顶窗口无法获得键盘输入）。
-- 若快捷键被其他程序临时占用导致注册失败，会每 5 秒自动重试，并且可以在不重启应用的情况下恢复；主窗口和设置页会显示每个快捷键当前是否 **Active / Unavailable**。
-- Quick Search 每次被激活（窗口重新获得焦点）都会重置搜索框并聚焦输入框，即使弹窗事件在 WebView 尚未就绪时丢失也不会留下旧状态。
-- 主窗口/Quick Search 启动完成后会与 Rust 端握手（`window_ready`）；启动瞬间按下的快捷键会被记录下来，待界面就绪后再执行，不会丢失，也不会重复创建片段。
+### Language
 
-## 片段库功能
+The top-bar language button (globe) switches between **English** and **简体中文** in one click; the same choice lives in **Settings → Language**. The first launch follows the system language; the choice is stored locally, synced instantly between the main window and Quick Search, and the tray menu follows it too.
 
-- 三栏界面：库导航、片段列表、详情编辑器
-- **界面语言切换**：顶栏的地球/语言图标可在 **简体中文 / English** 之间一键切换；顶栏齿轮 → **Settings → Language** 里也有同样的开关。首次启动默认跟随系统语言（中文系统显示简体中文，其他显示英文），选择会保存到本机并在主窗口与快速搜索窗口之间同步，托盘菜单也会一起切换
-- 按文件夹、标签、收藏、最近更新和未加标签筛选
-- **新建文件夹**：侧边栏 LIBRARY 右侧的 + 会打开应用内对话框创建文件夹（WebView2 不支持 `window.prompt`），文件夹保存到本机；选中某个文件夹时新建的片段会自动归入该文件夹，编辑片段时也可以在文件夹下拉里把已有片段移过去
-- 编辑代码和 Markdown 备注，支持常见代码语言的语法高亮
-- **Ctrl+N** 新建片段，**Ctrl+F** 搜索列表，**Ctrl+S** 保存当前编辑，**Ctrl+Shift+C** 快速复制当前片段代码
-- 代码查看区默认开启 **Wrap（自动换行）**，长行不会再出现难看的横向滚动条；需要横向滚动时点击编辑器右上角的 **Wrap** 开关即可切换，行号栏会固定在左侧。滚动条统一改为细圆角样式
+## Where your data lives
 
-## 导入、导出与备份
+CodeShelf keeps everything on this device. Nothing is uploaded anywhere.
 
-右下角（以及顶栏齿轮里的 **Settings**）提供完整的迁移能力：
+| What | Location |
+| --- | --- |
+| Snippets & preferences (unprotected) | `%LOCALAPPDATA%\com.codeshelf.desktop\EBWebView\Default\Local Storage\leveldb` — WebView2 localStorage: `codeshelf.library.v1`, `codeshelf.folders.v1`, `codeshelf.language`, `codeshelf.wrap` |
+| Backups (**Back up now**) | `%USERPROFILE%\Documents\CodeShelf\backups\codeshelf-backup-<timestamp>.json` |
+| Exports (**Export library…**) | Wherever you choose (the dialog suggests `Documents\CodeShelf\exports\`) |
+| Security code files (when enabled) | `%LOCALAPPDATA%\com.codeshelf.desktop\` → `security.json`, `vault.json`, `lockout.json` |
+| Update download cache | `%TEMP%\codeshelf-update\` |
 
-- **Back up now（一键备份）**：把当前整个片段库（含文件夹、标签、备注）写成一份 JSON，保存在 `文档\CodeShelf\backups\codeshelf-backup-<时间戳>.json`。备份列表里可以 **Restore** 恢复（恢复前会自动再备份一次当前库）或删除，**Open backup folder** 可以直接定位到该目录。
-- **Export library…**：通过系统"另存为"对话框导出到任意位置。
-- **Import library…**：选择 `.json`（新版导出、历史版本导出或旧版裸数组都支持），会先显示预览（片段数、文件夹数、标签数、导出时间），再让你选择：
-  - **Merge**：新增缺失的片段；同一 id 且更新时间更新的片段会被更新；重复内容（标题+代码相同）会自动跳过；
-  - **Replace**：用文件内容整体替换当前库。
-- 换电脑迁移：在旧电脑点 **Back up now** 或 **Export library…**，把 JSON 文件拷到新电脑，在新电脑点 **Import library…** 选择该文件即可。
+The LevelDB folder is not meant to be edited by hand — use **Export library…** / **Back up now** to take data with you.
 
-## 安全码（应用锁）
+## Build from source
 
-在 **Settings → Security code（安全码）** 可以设置一个安全码。设置之后：
-
-- **每次重新启动 CodeShelf**，或者**关闭主窗口（收进托盘）**后再打开，都会先显示锁定界面，必须输入安全码才能看到片段。
-- 锁定期间 **Ctrl+Shift+Z / Ctrl+Shift+X** 不会弹出搜索框或新建片段，只会把锁定界面带到前台；快速搜索窗口只有在解锁后才能使用。
-- 设置页里可以 **修改安全码**、**移除保护**（两者都要验证当前安全码）以及 **立即锁定**。
-
-**防逆向/防绕过的设计**
-
-- 安全码本身从不保存：`security.json` 里只有随机盐和 **Argon2id**（19 MiB 内存、2 轮、32 字节）摘要，比较在 Rust 原生层用常量时间算法完成，前端只负责显示输入界面。
-- 片段库在磁盘上以 **AES-256-GCM** 密文保存（`vault.json`），加密密钥由安全码经 Argon2id + 独立盐派生，只存在于解锁期间的进程内存里；解锁前 `vault_load` / `vault_save` 在 Rust 端直接拒绝。即使直接拷贝或删除这些文件也拿不到片段（删除只会得到一个空库）。
-- 连续 5 次输错锁定 30 秒，之后每轮翻倍（最长 10 分钟）；失败计数写入 `lockout.json`，重启应用也无法清零。
-- 相关文件位置：`%LOCALAPPDATA%\com.codeshelf.desktop\` 下的 `security.json`、`vault.json`、`lockout.json`。启用安全码时，WebView 本地存储里的明文片段会被删除。
-
-**注意**：这是本机客户端防护，适合"别人打开你的电脑也看不到片段"；无法防御拥有管理员权限、会逆向补丁或内存转储的定向攻击。**忘记安全码后数据无法恢复**（加密密钥无法重建），只能删除 `security.json` 与 `vault.json` 后从空白库重新开始——请把安全码记牢。启用保护后，**备份/导出文件仍是明文 JSON**（由你自己选择保存位置），请妥善保管。
-
-## 应用内更新
-
-顶栏齿轮 → **Settings → Updates → Check for updates** 会读取 GitHub Releases 的最新版本：
-
-- 有新版时显示版本说明，点击 **Download & install** 下载 `CodeShelf-Portable.exe`，随后自动退出、替换当前 exe 并重启到新版本（旧文件保留为 `.old`）。
-- 0.1.0 的用户升级到 0.1.1 后即可使用此功能；之后每次发布新版本都会在应用内收到提示。
-- 更新接口匿名访问 GitHub API。**如果仓库是私有的**，在 **Settings → Updates → GitHub access token（可选）** 中填入一个能读取该仓库的令牌（Fine-grained token，给 Contents 设 Read-only 即可）并点 **Save token**，之后检查更新、下载更新都会自动带上它；令牌只保存在本机（WebView 本地存储），可在同一位置点 **Clear token** 清除。也可以用环境变量 `CODESHELF_GITHUB_TOKEN` 作为兜底。
-
-## 开发与构建
-
-安装前端依赖后，可以启动桌面开发版或运行测试。
+**Requirements:** Node.js 20+ (with npm), Rust stable with the MSVC toolchain, and Visual Studio Build Tools 2022 (workload *Desktop development with C++*, including the Windows SDK).
 
 ```powershell
-npm ci
-npx tauri dev
-node --experimental-strip-types --test tests/search.test.mjs tests/transfer.test.mjs
+npm ci                 # install frontend dependencies
+npx tauri dev          # run the desktop app in development mode
 ```
 
-构建可直接运行的 Windows exe（需要在 PATH 中有 Rust、MSVC 生成工具以及 npm）：
+Tests:
+
+```powershell
+node --experimental-strip-types --test tests/search.test.mjs tests/transfer.test.mjs
+cargo test --manifest-path src-tauri/Cargo.toml --lib
+```
+
+Build a portable executable:
 
 ```powershell
 npx tauri build --no-bundle
 ```
 
-生成文件位于 `src-tauri/target/release/codeshelf.exe`，发布时重命名为 `CodeShelf-Portable.exe` 并上传到 GitHub Releases。如需尝试生成 MSI，可运行 `npx tauri build`，打包需要 WiX 工具链。
+The output is `src-tauri/target/release/codeshelf.exe` — rename it to `CodeShelf-Portable.exe` for a release.
 
-> 不要直接用 `cargo build --release` 生成发布包：没有经过 Tauri CLI 设置的环境变量时，二进制仍会去加载开发服务器地址。
+> Do not package with a bare `cargo build --release`: without the environment the Tauri CLI sets, the binary would still load the development server URL.
+
+## Tech stack
+
+- [Tauri 2](https://tauri.app) (Rust backend) + [React 19](https://react.dev) + TypeScript + [Vite](https://vite.dev)
+- [highlight.js](https://highlightjs.org) for syntax highlighting, [lucide-react](https://lucide.dev) for icons
+- [Argon2id](https://github.com/RustCrypto/password-hashes) + [AES-256-GCM](https://github.com/RustCrypto/AEADs) for the security code
+- Windows integration: Win32 global hotkeys, tray icon, WebView2
+
+## Project structure
+
+```
+├─ src/                       React frontend
+│  ├─ App.tsx                 main window (library, editor, shortcuts, security gate)
+│  ├─ QuickSearchWindow.tsx   global quick-search panel
+│  ├─ SettingsDialog.tsx      settings: language, security code, backup, updates
+│  ├─ LockScreen.tsx          security-code lock screen
+│  ├─ i18n.tsx                English / 简体中文 strings
+│  ├─ transfer.ts             import / export / merge logic
+│  └─ api.ts                  typed Tauri command wrappers
+├─ src-tauri/
+│  ├─ src/lib.rs              commands, global hotkeys, tray, updater
+│  ├─ src/security.rs         Argon2id verifier + AES-256-GCM vault
+│  └─ tauri.conf.json
+├─ tests/                     Node unit tests
+└─ vendor/                    vendored serde crates for offline builds
+```
+
+## Contributing
+
+Issues and pull requests are welcome. Please run the tests above before submitting a PR, and keep user-facing strings in both `en` and `zh-CN` (see `src/i18n.tsx`).
+
+## License
+
+No open-source license has been added to this repository yet. Until one is, the source code is © 2026 lenkyes — all rights reserved. If you would like to reuse it, please open an issue to ask.
+
+---
+
+<div align="center">
+
+[简体中文](README.zh-CN.md) · **English**
+
+</div>
