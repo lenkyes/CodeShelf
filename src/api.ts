@@ -50,6 +50,30 @@ export type HotkeyStatus = {
   new_snippet: boolean;
 };
 
+export type SecurityStatus = {
+  protected: boolean;
+  unlocked: boolean;
+  hint: string;
+  failures: number;
+  attempts_left: number;
+  locked_until_ms: number;
+};
+
+export type UnlockOutcome = {
+  ok: boolean;
+  status: SecurityStatus;
+};
+
+/** Maps the stable security error codes from Rust to localized text. */
+export function securityErrorText(raw: string, t: (key: MessageKey) => string): string {
+  if (raw === "security-invalid-code") return t("security.err.length");
+  if (raw === "security-wrong-code") return t("security.err.wrong");
+  if (raw === "security-too-many" || raw === "security-locked") return t("security.err.locked");
+  if (raw === "security-already-set") return t("security.err.already");
+  if (raw === "security-not-set") return t("security.err.notSet");
+  return raw;
+}
+
 export function errorText(error: unknown): string {
   if (typeof error === "string") return error;
   if (error instanceof Error) return error.message;
@@ -71,4 +95,14 @@ export const api = {
   downloadUpdate: (url: string, fileName: string, size: number) =>
     invoke<string>("download_update", { url, fileName, size }),
   applyUpdate: (path: string) => invoke<void>("apply_update", { path }),
+  securityStatus: () => invoke<SecurityStatus>("security_status"),
+  securityEnable: (code: string, hint: string, library: string) =>
+    invoke<SecurityStatus>("security_enable", { code, hint, library }),
+  securityUnlock: (code: string) => invoke<UnlockOutcome>("security_unlock", { code }),
+  securityLock: () => invoke<SecurityStatus>("security_lock"),
+  securityChange: (current: string, next: string, hint: string, library: string) =>
+    invoke<SecurityStatus>("security_change", { current, next, hint, library }),
+  securityDisable: (code: string) => invoke<SecurityStatus>("security_disable", { code }),
+  vaultLoad: () => invoke<string>("vault_load"),
+  vaultSave: (library: string) => invoke<void>("vault_save", { library }),
 };

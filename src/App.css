@@ -238,3 +238,29 @@ button { color: inherit; }
 .token-input::placeholder { color: #b1b4bd; }
 .token-clear { border: 0; padding: 0 4px; color: #8a90a0; background: transparent; font-size: 10px; cursor: pointer; text-decoration: underline; }
 .token-clear:hover { color: #4f5bc5; }
+
+/* ---- Boot splash & lock screen ---- */
+.boot-splash { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 100vh; color: #7b8194; background: #f5f6f8; font: 600 12px Manrope, sans-serif; letter-spacing: .2px; }
+.boot-mark { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 14px; color: #fff; background: #5865d9; box-shadow: 0 6px 18px #5865d933; }
+.lock-screen { display: grid; place-items: center; min-height: 100vh; padding: 28px; background: radial-gradient(1200px 600px at 50% -10%, #eef0ff 0%, #f5f6f8 55%); }
+.lock-card { display: flex; flex-direction: column; align-items: center; width: min(380px, 100%); padding: 34px 30px 22px; border: 1px solid #e4e7f1; border-radius: 18px; background: #fff; box-shadow: 0 24px 60px #1c214026; text-align: center; }
+.lock-mark { display: grid; place-items: center; width: 54px; height: 54px; margin-bottom: 14px; border-radius: 16px; color: #fff; background: linear-gradient(145deg, #6570d8, #4f5bc5); box-shadow: 0 10px 24px #5865d94d; }
+.lock-card h1 { margin: 9px 0 4px; color: #262b3b; font: 700 22px Manrope, sans-serif; letter-spacing: -.5px; }
+.lock-subtitle { margin: 0 0 20px; color: #8b91a0; font-size: 11px; }
+.lock-field { display: flex; align-items: center; gap: 9px; width: 100%; height: 42px; padding: 0 12px; border: 1px solid #dfe3f0; border-radius: 10px; background: #f9fafd; color: #7c84c9; }
+.lock-field:focus-within { border-color: #9aa3e8; box-shadow: 0 0 0 3px #6c76db16; }
+.lock-field input { flex: 1; min-width: 0; height: 100%; outline: 0; border: 0; color: #252a3a; background: transparent; font-size: 15px; letter-spacing: 2px; }
+.lock-field input::placeholder { color: #a9aebd; letter-spacing: 0; }
+.lock-error { width: 100%; margin: 10px 0 0; color: #b0453f; font-size: 10px; text-align: left; }
+.lock-hint { width: 100%; margin: 10px 0 0; color: #6c7387; font-size: 10px; text-align: left; }
+.lock-button { width: 100%; height: 38px; margin-top: 16px; font-size: 12px; }
+.lock-button:disabled { opacity: .55; cursor: default; transform: none; }
+.lock-footer { margin-top: 18px; color: #a9aebc; font: 9px 'DM Mono', monospace; }
+
+/* ---- Security code form (settings) ---- */
+.security-actions { margin-top: 10px; }
+.security-form { display: grid; gap: 9px; margin-top: 10px; padding: 12px; border: 1px solid #e8eaf4; border-radius: 10px; background: #fbfbfe; }
+.security-field { display: grid; gap: 4px; }
+.security-field span { color: #6a7186; font-size: 10px; font-weight: 600; }
+.security-field input { height: 32px; padding: 0 9px; border: 1px solid #dfe3ee; border-radius: 7px; outline: 0; color: #333a4a; background: #fff; font: 11px 'DM Sans', sans-serif; }
+.security-field input:focus { border-color: #aab0ee; box-shadow: 0 0 6px 3px #6c76db12; }

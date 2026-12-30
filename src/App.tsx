@@ -10,13 +10,14 @@ import hljs from "highlight.js/lib/common";
 import "highlight.js/styles/github-dark.css";
 import { isDesktop, listenInWindow } from "./desktop";
 import { dateLabel, languageClass, makeNewSnippet, readLibrary, STORE_KEY, type Snippet } from "./library";
-import { api, GITHUB_TOKEN_KEY, type AppInfo, type HotkeyStatus } from "./api";
+import { api, GITHUB_TOKEN_KEY, type AppInfo, type HotkeyStatus, type SecurityStatus, type UnlockOutcome } from "./api";
 import { mergeLibrary, replaceLibrary } from "./transfer";
 import { useTransfer } from "./useTransfer";
 import { useI18n } from "./i18n";
 import SettingsDialog from "./SettingsDialog";
 import ImportPreviewDialog from "./ImportPreview";
 import QuickSearchWindow from "./QuickSearchWindow";
+import LockScreen from "./LockScreen";
 import "./App.css";
 
 type Filter = "all" | "favorites" | "recent" | "untagged" | string;
@@ -25,10 +26,10 @@ const WRAP_KEY = "codeshelf.wrap";
 
 function LibraryApp() {
   const { lang, setLang, t } = useI18n();
-  const [snippets, setSnippets] = useState<Snippet[]>(readLibrary);
+  const [snippets, setSnippets] = useState<Snippet[]>(() => (isDesktop ? [] : readLibrary()));
   const snippetsRef = useRef(snippets);
   snippetsRef.current = snippets;
-  const [selectedId, setSelectedId] = useState<string | null>(() => readLibrary()[0]?.id ?? null);
+  const [selectedId, setSelectedId] = useState<string | null>(() => (isDesktop ? null : readLibrary()[0]?.id ?? null));
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState(false);
@@ -36,9 +37,13 @@ function LibraryApp() {
   const [pane, setPane] = useState<"code" | "notes">("code");
   const [toast, setToast] = useState("");
   const [hotkeys, setHotkeys] = useState<HotkeyStatus | null>(null);
-  const [version, setVersion] = useState("0.1.3");
+  const [version, setVersion] = useState("0.1.4");
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [ready, setReady] = useState(!isDesktop);
+  const [locked, setLocked] = useState(false);
+  const [vaulted, setVaulted] = useState(false);
+  const [security, setSecurity] = useState<SecurityStatus | null>(null);
   const [wrap, setWrap] = useState<boolean>(() => {
     try { return localStorage.getItem(WRAP_KEY) !== "off"; } catch { return true; }
   });
@@ -51,7 +56,19 @@ function LibraryApp() {
   const focusTitle = useRef(false);
   const startNewRef = useRef<() => void>(() => undefined);
 
-  useEffect(() => { localStorage.setItem(STORE_KEY, JSON.stringify(snippets)); }, [snippets]);
+  // Plain libraries live in localStorage; protected ones are written to the
+  // encrypted Rust vault ("vault.json") whenever they change.
+  useEffect(() => {
+    if (!ready) return;
+    if (vaulted) {
+      if (locked) return;
+      const timer = window.setTimeout(() => {
+        void api.vaultSave(JSON.stringify(snippets)).catch(() => undefined);
+      }, 250);
+      return () => window.clearTimeout(timer);
+    }
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(snippets)); } catch { /* storage may be unavailable */ }
+  }, [snippets, vaulted, ready, locked]);
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -101,6 +118,47 @@ function LibraryApp() {
     snippetListRef.current?.querySelector(".snippet-card.selected")?.scrollIntoView({ block: "nearest" });
     detailRef.current?.scrollTo({ top: 0 });
   }, [quickSearchSelection]);
+
+  // Security-code bootstrap: show the lock screen or load the library.
+  useEffect(() => {
+    if (!isDesktop) return;
+    let active = true;
+    const offLocked = listenInWindow("main", "security-locked", () => {
+      setLocked(true);
+      setSnippets([]);
+      setEditing(false);
+      setDraft(null);
+      setSecurity((prev) => (prev ? { ...prev, unlocked: false } : prev));
+    });
+    (async () => {
+      try {
+        const status = await api.securityStatus();
+        if (!active) return;
+        setSecurity(status);
+        if (status.protected) {
+          setVaulted(true);
+          if (status.unlocked) {
+            try {
+              const parsed: unknown = JSON.parse(await api.vaultLoad());
+              const rows = Array.isArray(parsed) ? (parsed as Snippet[]) : [];
+              if (active) { setSnippets(rows); setSelectedId(rows[0]?.id ?? null); }
+            } catch { if (active) setSnippets([]); }
+          } else {
+            setLocked(true);
+          }
+        } else {
+          const local = readLibrary();
+          setSnippets(local);
+          setSelectedId(local[0]?.id ?? null);
+        }
+      } catch {
+        if (active) setSnippets(readLibrary());
+      } finally {
+        if (active) setReady(true);
+      }
+    })();
+    return () => { active = false; offLocked(); };
+  }, []);
 
   // When a new snippet is created (button, Ctrl+N or Ctrl+Shift+X) put the caret
   // in the title field so the content can be typed right away.
@@ -232,7 +290,55 @@ function LibraryApp() {
   function selectFilter(next: Filter) { setFilter(next); setQuery(""); setSelectedId(null); setEditing(false); }
   function selectSnippet(item: Snippet) { setSelectedId(item.id); setEditing(false); setPane("code"); }
 
+  async function submitUnlock(code: string): Promise<UnlockOutcome> {
+    try {
+      const outcome = await api.securityUnlock(code);
+      setSecurity(outcome.status);
+      if (outcome.ok) {
+        try {
+          const parsed: unknown = JSON.parse(await api.vaultLoad());
+          const rows = Array.isArray(parsed) ? (parsed as Snippet[]) : [];
+          setSnippets(rows);
+          setSelectedId(rows[0]?.id ?? null);
+        } catch {
+          setSnippets([]);
+        }
+        setLocked(false);
+      }
+      return outcome;
+    } catch {
+      const fallback: SecurityStatus = security ?? { protected: true, unlocked: false, hint: "", failures: 0, attempts_left: 0, locked_until_ms: 0 };
+      return { ok: false, status: fallback };
+    }
+  }
+  async function enableSecurity(code: string, hint: string): Promise<SecurityStatus> {
+    const status = await api.securityEnable(code, hint, JSON.stringify(snippetsRef.current));
+    try { localStorage.removeItem(STORE_KEY); } catch { /* storage may be unavailable */ }
+    setSecurity(status);
+    setVaulted(true);
+    setLocked(false);
+    return status;
+  }
+  async function changeSecurity(current: string, next: string, hint: string): Promise<SecurityStatus> {
+    const status = await api.securityChange(current, next, hint, JSON.stringify(snippetsRef.current));
+    setSecurity(status);
+    return status;
+  }
+  async function disableSecurity(code: string): Promise<SecurityStatus> {
+    const status = await api.securityDisable(code);
+    setSecurity(status);
+    setVaulted(false);
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(snippetsRef.current)); } catch { /* storage may be unavailable */ }
+    return status;
+  }
+  async function lockNow(): Promise<void> {
+    try { setSecurity(await api.securityLock()); } catch { /* the locked event still arrives */ }
+  }
+
   const quickSearchReady = hotkeys?.quick_search !== false;
+
+  if (!ready) return <div className="boot-splash"><div className="boot-mark"><Braces size={24} /></div><span>CodeShelf</span></div>;
+  if (locked && security?.protected) return <LockScreen version={version} status={security} onSubmit={submitUnlock} />;
 
   return <div className="app-shell">
     <header className="topbar">
@@ -276,7 +382,7 @@ function LibraryApp() {
           <div className="detail-bottom"><div className="usage-card"><div className="usage-icon"><Copy size={15} /></div><div><strong>{t("detail.usedTimes", { count: current.useCount })}</strong><p>{t("detail.lastEdited", { when: dateLabel(current.updatedAt, lang).toLowerCase() })}</p></div></div><div className="detail-shortcut"><kbd>Ctrl</kbd><span>+</span><kbd>Shift</kbd><span>+</span><kbd>C</kbd><span className="shortcut-label">{t("detail.quickCopy")}</span></div></div></div></> : <div className="welcome-state"><div className="welcome-mark"><Braces size={28} /></div><span className="eyebrow">{t("welcome.eyebrow")}</span><h2>{t("welcome.title1")}<br /><em>{t("welcome.title2")}</em></h2><p>{t("welcome.body")}</p><button className="primary-button" onClick={startNew}><Plus size={16} />{t("welcome.cta")}</button><div className="welcome-hint"><kbd>Ctrl</kbd><span>+</span><kbd>N</kbd><span>{t("welcome.hintToCreate")}</span></div></div>}<div className="detail-status"><span><span className="status-dot" />{t("detail.allSaved")}</span><span>{t("detail.localLibrary")} <span className="status-separator">·</span> {t("detail.items", { count: snippets.length })}</span></div></main>
     </div>
     {toast && <div className="toast"><Check size={15} />{toast}</div>}
-    {settingsOpen && <SettingsDialog version={version} hotkeys={hotkeys} info={appInfo} transfer={transfer} onImport={onImportClick} onClose={() => setSettingsOpen(false)} />}
+    {settingsOpen && <SettingsDialog version={version} hotkeys={hotkeys} info={appInfo} transfer={transfer} onImport={onImportClick} onClose={() => setSettingsOpen(false)} security={security} onSecurityEnable={enableSecurity} onSecurityChange={changeSecurity} onSecurityDisable={disableSecurity} onLockNow={lockNow} />}
     {transfer.preview && <ImportPreviewDialog preview={transfer.preview} onMerge={() => transfer.confirmImport("merge")} onReplace={() => transfer.confirmImport("replace")} onCancel={transfer.cancelImport} />}
   </div>;
 }

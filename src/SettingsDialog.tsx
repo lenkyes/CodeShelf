@@ -4,9 +4,9 @@ import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   Archive, Check, Database, Download, FolderOpen, Keyboard, KeyRound, Languages, RefreshCw,
-  RotateCcw, Settings2, Trash2, Upload, X,
+  RotateCcw, Settings2, ShieldCheck, Trash2, Upload, X,
 } from "lucide-react";
-import { api, errorText, GITHUB_TOKEN_KEY, updateErrorText, type AppInfo, type HotkeyStatus, type StoredFile, type UpdateInfo, type UpdateProgress } from "./api";
+import { api, errorText, GITHUB_TOKEN_KEY, securityErrorText, updateErrorText, type AppInfo, type HotkeyStatus, type SecurityStatus, type StoredFile, type UpdateInfo, type UpdateProgress } from "./api";
 import { isDesktop } from "./desktop";
 import { useI18n } from "./i18n";
 import type { Transfer } from "./useTransfer";
@@ -18,6 +18,11 @@ type Props = {
   transfer: Transfer;
   onImport: () => void;
   onClose: () => void;
+  security: SecurityStatus | null;
+  onSecurityEnable: (code: string, hint: string) => Promise<SecurityStatus>;
+  onSecurityChange: (current: string, next: string, hint: string) => Promise<SecurityStatus>;
+  onSecurityDisable: (code: string) => Promise<SecurityStatus>;
+  onLockNow: () => Promise<void>;
 };
 
 function formatBytes(bytes: number): string {
@@ -26,7 +31,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export default function SettingsDialog({ version, hotkeys, info, transfer, onImport, onClose }: Props) {
+export default function SettingsDialog({ version, hotkeys, info, transfer, onImport, onClose, security, onSecurityEnable, onSecurityChange, onSecurityDisable, onLockNow }: Props) {
   const { lang, setLang, t } = useI18n();
   const [backups, setBackups] = useState<StoredFile[]>([]);
   const [busyBackup, setBusyBackup] = useState(false);
@@ -41,6 +46,41 @@ export default function SettingsDialog({ version, hotkeys, info, transfer, onImp
   const [savedToken, setSavedToken] = useState(() => {
     try { return Boolean(localStorage.getItem(GITHUB_TOKEN_KEY)); } catch { return false; }
   });
+  const [secForm, setSecForm] = useState<"none" | "enable" | "change" | "disable">("none");
+  const [secCurrent, setSecCurrent] = useState("");
+  const [secNext, setSecNext] = useState("");
+  const [secConfirm, setSecConfirm] = useState("");
+  const [secHint, setSecHint] = useState("");
+  const [secBusy, setSecBusy] = useState(false);
+  const [secMessage, setSecMessage] = useState("");
+  const [secError, setSecError] = useState("");
+
+  function openSecForm(mode: "enable" | "change" | "disable") {
+    setSecForm(mode);
+    setSecCurrent(""); setSecNext(""); setSecConfirm(""); setSecHint("");
+    setSecMessage(""); setSecError("");
+  }
+
+  async function submitSecurity() {
+    setSecError("");
+    if (secForm === "enable" || secForm === "change") {
+      if (secNext.trim().length < 4) { setSecError(t("security.err.length")); return; }
+      if (secNext !== secConfirm) { setSecError(t("security.err.mismatch")); return; }
+    }
+    setSecBusy(true);
+    try {
+      if (secForm === "enable") await onSecurityEnable(secNext, secHint);
+      else if (secForm === "change") await onSecurityChange(secCurrent, secNext, secHint);
+      else if (secForm === "disable") await onSecurityDisable(secCurrent);
+      setSecMessage(secForm === "disable" ? t("security.disabled") : t("security.saved"));
+      setSecForm("none");
+      setSecCurrent(""); setSecNext(""); setSecConfirm(""); setSecHint("");
+    } catch (error) {
+      setSecError(securityErrorText(errorText(error), t));
+    } finally {
+      setSecBusy(false);
+    }
+  }
 
   const formatWhen = useCallback((ms: number): string => {
     if (!ms) return t("settings.unknownTime");
@@ -170,6 +210,52 @@ export default function SettingsDialog({ version, hotkeys, info, transfer, onImp
             <button className={"language-option" + (lang === "en" ? " active" : "")} aria-pressed={lang === "en"} onClick={() => setLang("en")}>English</button>
           </div>
           <p className="modal-note">{t("settings.languageNote")}</p>
+        </section>
+
+        <section className="settings-section">
+          <h3><ShieldCheck size={15} /> {t("security.title")}</h3>
+          {!security?.protected ? <>
+            <p className="modal-note">{t("security.note")}</p>
+            {secForm !== "enable" ? <div className="settings-actions security-actions">
+              <button className="primary-button" onClick={() => openSecForm("enable")}><ShieldCheck size={14} />{t("security.set")}</button>
+            </div> : <div className="security-form">
+              <label className="security-field"><span>{t("security.newLabel")}</span>
+                <input type="password" autoComplete="new-password" spellCheck={false} value={secNext} onChange={(event) => setSecNext(event.target.value)} placeholder={t("security.codePlaceholder")} /></label>
+              <label className="security-field"><span>{t("security.confirmLabel")}</span>
+                <input type="password" autoComplete="new-password" spellCheck={false} value={secConfirm} onChange={(event) => setSecConfirm(event.target.value)} placeholder={t("security.codePlaceholder")} /></label>
+              <label className="security-field"><span>{t("security.hintLabel")}</span>
+                <input type="text" autoComplete="off" spellCheck={false} value={secHint} onChange={(event) => setSecHint(event.target.value)} placeholder={t("security.hintPlaceholder")} /></label>
+              {secError && <p className="modal-warning">{secError}</p>}
+              <div className="settings-actions"><button className="primary-button" disabled={secBusy} onClick={() => { void submitSecurity(); }}>{t("security.save")}</button><button className="secondary-button" onClick={() => openSecForm("enable")}>{t("security.cancel")}</button></div>
+            </div>}
+          </> : <>
+            <p className="modal-ok"><Check size={14} />{t("security.enabled")} · {security.hint ? t("security.hintShown", { hint: security.hint }) : t("security.noHint")}</p>
+            <p className="modal-note">{t("security.encryptedNote")}</p>
+            {secMessage && <p className="modal-ok"><Check size={14} />{secMessage}</p>}
+            {secForm === "none" && <div className="settings-actions security-actions">
+              <button className="secondary-button" onClick={() => openSecForm("change")}>{t("security.change")}</button>
+              <button className="secondary-button" onClick={() => openSecForm("disable")}>{t("security.remove")}</button>
+              <button className="primary-button" onClick={() => { void onLockNow(); }}>{t("security.lockNow")}</button>
+            </div>}
+            {secForm === "change" && <div className="security-form">
+              <label className="security-field"><span>{t("security.currentLabel")}</span>
+                <input type="password" autoComplete="current-password" spellCheck={false} value={secCurrent} onChange={(event) => setSecCurrent(event.target.value)} /></label>
+              <label className="security-field"><span>{t("security.newLabel")}</span>
+                <input type="password" autoComplete="new-password" spellCheck={false} value={secNext} onChange={(event) => setSecNext(event.target.value)} placeholder={t("security.codePlaceholder")} /></label>
+              <label className="security-field"><span>{t("security.confirmLabel")}</span>
+                <input type="password" autoComplete="new-password" spellCheck={false} value={secConfirm} onChange={(event) => setSecConfirm(event.target.value)} placeholder={t("security.codePlaceholder")} /></label>
+              <label className="security-field"><span>{t("security.hintLabel")}</span>
+                <input type="text" autoComplete="off" spellCheck={false} value={secHint} onChange={(event) => setSecHint(event.target.value)} placeholder={t("security.hintPlaceholder")} /></label>
+              {secError && <p className="modal-warning">{secError}</p>}
+              <div className="settings-actions"><button className="primary-button" disabled={secBusy} onClick={() => { void submitSecurity(); }}>{t("security.save")}</button><button className="secondary-button" onClick={() => openSecForm("change")}>{t("security.cancel")}</button></div>
+            </div>}
+            {secForm === "disable" && <div className="security-form">
+              <label className="security-field"><span>{t("security.removePrompt")}</span>
+                <input type="password" autoComplete="current-password" spellCheck={false} value={secCurrent} onChange={(event) => setSecCurrent(event.target.value)} /></label>
+              {secError && <p className="modal-warning">{secError}</p>}
+              <div className="settings-actions"><button className="primary-button" disabled={secBusy} onClick={() => { void submitSecurity(); }}>{t("security.removeConfirm")}</button><button className="secondary-button" onClick={() => openSecForm("disable")}>{t("security.cancel")}</button></div>
+            </div>}
+          </>}
         </section>
 
         <section className="settings-section">

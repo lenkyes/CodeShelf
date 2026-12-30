@@ -4,7 +4,7 @@ import { Braces, FileCode2, Folder, Heart, Search, X } from "lucide-react";
 import { isDesktop, listenInWindow } from "./desktop";
 import { languageClass, readLibrary, STORE_KEY, type Snippet } from "./library";
 import { indexSnippets, searchSnippets } from "./search";
-import type { HotkeyStatus } from "./api";
+import type { HotkeyStatus, SecurityStatus } from "./api";
 import { useI18n } from "./i18n";
 
 export default function QuickSearchWindow() {
@@ -25,7 +25,20 @@ export default function QuickSearchWindow() {
   useEffect(() => {
     const input = inputRef.current;
     const focusInput = () => input?.focus({ preventScroll: true });
-    const refresh = () => setSnippets(readLibrary());
+    const loadSnippets = async () => {
+      if (isDesktop) {
+        try {
+          const status = await invoke<SecurityStatus>("security_status");
+          if (status.protected) {
+            const parsed: unknown = JSON.parse(await invoke<string>("vault_load"));
+            setSnippets(Array.isArray(parsed) ? (parsed as Snippet[]) : []);
+            return;
+          }
+        } catch { /* fall back to localStorage */ }
+      }
+      setSnippets(readLibrary());
+    };
+    const refresh = () => { void loadSnippets(); };
     const resetPanel = () => {
       refresh();
       setQuery("");

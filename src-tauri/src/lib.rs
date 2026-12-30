@@ -11,6 +11,9 @@ use std::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
+mod security;
+use security::{SecurityState, SecurityStatus, UnlockOutcome};
+
 const MAIN_WINDOW: &str = "main";
 const QUICK_SEARCH_WINDOW: &str = "quick-search";
 const TRAY_ID: &str = "codeshelf";
@@ -102,10 +105,23 @@ fn show_main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
         unsafe { force_foreground(handle.0 as *mut std::ffi::c_void, false) };
     }
     main.set_focus().map_err(|error| error.to_string())?;
+    if security_locked(app) {
+        let _ = app.emit_to(MAIN_WINDOW, "security-locked", ());
+    }
     Ok(main)
 }
 
+/// True while a security code is configured and the current session is locked.
+fn security_locked(app: &AppHandle) -> bool {
+    let state = app.state::<SecurityState>();
+    state.protected() && !state.unlocked()
+}
+
 fn show_quick_search_window(app: &AppHandle) -> Result<(), String> {
+    // A locked library must never be readable through Quick Search.
+    if security_locked(app) {
+        return show_main_window(app).map(|_| ());
+    }
     let search = app
         .get_webview_window(QUICK_SEARCH_WINDOW)
         .ok_or("The quick search window is unavailable")?;
@@ -125,6 +141,9 @@ fn show_quick_search_window(app: &AppHandle) -> Result<(), String> {
 /// Ctrl+Shift+Z behaves like a launcher: it toggles a focused panel away and
 /// always re-activates a panel that is visible but in the background.
 fn toggle_quick_search(app: &AppHandle) -> Result<(), String> {
+    if security_locked(app) {
+        return show_main_window(app).map(|_| ());
+    }
     let search = app
         .get_webview_window(QUICK_SEARCH_WINDOW)
         .ok_or("The quick search window is unavailable")?;
@@ -137,6 +156,10 @@ fn toggle_quick_search(app: &AppHandle) -> Result<(), String> {
 }
 
 fn open_new_snippet(app: &AppHandle) -> Result<(), String> {
+    if security_locked(app) {
+        // Show the lock screen; the hotkey does nothing else while locked.
+        return show_main_window(app).map(|_| ());
+    }
     let state = app.state::<Arc<RuntimeState>>();
     // The webview acknowledges the request through `take_pending_new_snippet`,
     // which keeps a hotkey pressed during startup from creating two snippets.
@@ -918,6 +941,63 @@ fn reveal_in_folder(path: String) -> Result<(), String> {
     spawn_reveal(&target)
 }
 
+// ----------------------------------------------------------------------------
+// Security code
+// ----------------------------------------------------------------------------
+
+#[tauri::command]
+fn security_status(state: tauri::State<'_, SecurityState>) -> SecurityStatus {
+    state.status()
+}
+
+#[tauri::command]
+fn security_enable(
+    state: tauri::State<'_, SecurityState>,
+    code: String,
+    hint: String,
+    library: String,
+) -> Result<SecurityStatus, String> {
+    state.enable(&code, &hint, &library)
+}
+
+#[tauri::command]
+fn security_unlock(state: tauri::State<'_, SecurityState>, code: String) -> UnlockOutcome {
+    state.unlock(&code)
+}
+
+#[tauri::command]
+fn security_lock(app: AppHandle, state: tauri::State<'_, SecurityState>) -> SecurityStatus {
+    state.lock();
+    let _ = app.emit_to(MAIN_WINDOW, "security-locked", ());
+    state.status()
+}
+
+#[tauri::command]
+fn security_change(
+    state: tauri::State<'_, SecurityState>,
+    current: String,
+    next: String,
+    hint: String,
+    library: String,
+) -> Result<SecurityStatus, String> {
+    state.change(&current, &next, &hint, &library)
+}
+
+#[tauri::command]
+fn security_disable(state: tauri::State<'_, SecurityState>, code: String) -> Result<SecurityStatus, String> {
+    state.disable(&code)
+}
+
+#[tauri::command]
+fn vault_load(state: tauri::State<'_, SecurityState>) -> Result<String, String> {
+    state.vault_load()
+}
+
+#[tauri::command]
+fn vault_save(state: tauri::State<'_, SecurityState>, library: String) -> Result<(), String> {
+    state.vault_save(&library)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -925,6 +1005,12 @@ pub fn run() {
         .setup(|app| {
             let state = Arc::new(RuntimeState::default());
             app.manage(state.clone());
+
+            let security_dir = app
+                .path()
+                .app_local_data_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("codeshelf"));
+            app.manage(SecurityState::open(security_dir));
 
             #[cfg(windows)]
             spawn_hotkey_listener(app.handle().clone(), state.clone());
@@ -941,12 +1027,27 @@ pub fn run() {
                     window.app_handle().exit(0);
                 } else {
                     let _ = window.hide();
+                    if window.label() == MAIN_WINDOW {
+                        // Closing the main window puts CodeShelf in the tray; lock it
+                        // so reopening always asks for the security code again.
+                        let handle = window.app_handle();
+                        handle.state::<SecurityState>().lock();
+                        let _ = handle.emit_to(MAIN_WINDOW, "security-locked", ());
+                    }
                 }
             }
         })
         .invoke_handler(tauri::generate_handler![
             hotkey_status,
             global_hotkey_available,
+            security_status,
+            security_enable,
+            security_unlock,
+            security_lock,
+            security_change,
+            security_disable,
+            vault_load,
+            vault_save,
             show_quick_search,
             hide_quick_search,
             open_snippet,
