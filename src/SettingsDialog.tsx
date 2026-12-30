@@ -181,7 +181,7 @@ export default function SettingsDialog({ version, hotkeys, info, transfer, onImp
     setProgress({ received: 0, total: update.asset_size, done: false });
     setPhase("downloading");
     try {
-      const path = await api.downloadUpdate(update.asset_url, update.asset_name, update.asset_size);
+      const path = await api.downloadUpdate(update.asset_url, update.asset_id, update.asset_name, update.asset_size);
       setPhase("applying");
       await api.applyUpdate(path);
     } catch (error) {

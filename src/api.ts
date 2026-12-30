@@ -35,6 +35,7 @@ export type UpdateInfo = {
   published_at: string;
   asset_name: string;
   asset_url: string;
+  asset_id: number;
   asset_size: number;
   page_url: string;
 };
@@ -92,8 +93,8 @@ export const api = {
   deleteFile: (path: string) => invoke<void>("delete_file", { path }),
   revealInFolder: (path: string) => invoke<void>("reveal_in_folder", { path }),
   checkUpdate: () => invoke<UpdateInfo>("check_update"),
-  downloadUpdate: (url: string, fileName: string, size: number) =>
-    invoke<string>("download_update", { url, fileName, size }),
+  downloadUpdate: (url: string, assetId: number, fileName: string, size: number) =>
+    invoke<string>("download_update", { url, assetId, fileName, size }),
   applyUpdate: (path: string) => invoke<void>("apply_update", { path }),
   securityStatus: () => invoke<SecurityStatus>("security_status"),
   securityEnable: (code: string, hint: string, library: string) =>

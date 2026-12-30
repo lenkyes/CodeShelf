@@ -38,7 +38,7 @@ function LibraryApp() {
   const [pane, setPane] = useState<"code" | "notes">("code");
   const [toast, setToast] = useState("");
   const [hotkeys, setHotkeys] = useState<HotkeyStatus | null>(null);
-  const [version, setVersion] = useState("0.1.5");
+  const [version, setVersion] = useState("0.1.6");
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [extraFolders, setExtraFolders] = useState<string[]>(() => {

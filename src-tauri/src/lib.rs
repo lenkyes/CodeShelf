@@ -78,6 +78,7 @@ struct UpdateInfo {
     published_at: String,
     asset_name: String,
     asset_url: String,
+    asset_id: u64,
     asset_size: u64,
     page_url: String,
 }
@@ -685,6 +686,10 @@ async fn check_update(app: AppHandle, state: tauri::State<'_, Arc<RuntimeState>>
         .and_then(|value| value.get("size"))
         .and_then(|value| value.as_u64())
         .unwrap_or_default();
+    let asset_id = asset
+        .and_then(|value| value.get("id"))
+        .and_then(|value| value.as_u64())
+        .unwrap_or_default();
     Ok(UpdateInfo {
         available: is_newer(&tag, &current),
         current,
@@ -701,6 +706,7 @@ async fn check_update(app: AppHandle, state: tauri::State<'_, Arc<RuntimeState>>
             .to_string(),
         asset_name,
         asset_url,
+        asset_id,
         asset_size,
         page_url: release
             .get("html_url")
@@ -715,6 +721,7 @@ async fn download_update(
     app: AppHandle,
     state: tauri::State<'_, Arc<RuntimeState>>,
     url: String,
+    asset_id: u64,
     file_name: String,
     size: u64,
 ) -> Result<String, String> {
@@ -731,12 +738,21 @@ async fn download_update(
     let mut command = Command::new(curl_binary());
     command.args(["--silent", "--show-error", "--fail", "--location", "--retry", "2"]);
     command.args(["-H", "User-Agent: CodeShelf"]);
+    command.args(["-H", "Accept: application/octet-stream"]);
     let token = resolve_github_token(&state);
     if let Some(token) = token.as_deref() {
         command.args(["-H", &format!("Authorization: Bearer {token}")]);
-        command.args(["-H", "Accept: application/octet-stream"]);
     }
-    command.arg("-o").arg(&target).arg(&url);
+    // Private repositories answer 404 on the web "browser_download_url"; the
+    // REST asset endpoint with Accept: application/octet-stream redirects to a
+    // signed download URL that works with an access token (and also for public
+    // repositories, anonymously). Fall back to the plain URL if no id is known.
+    let source = if asset_id > 0 {
+        format!("https://api.github.com/repos/{UPDATE_REPO}/releases/assets/{asset_id}")
+    } else {
+        url
+    };
+    command.arg("-o").arg(&target).arg(&source);
     let mut child = command.spawn().map_err(|error| format!("Could not run curl: {error}"))?;
 
     let progress_app = app.clone();
@@ -771,8 +787,9 @@ async fn download_update(
             done: true,
         },
     );
-    if received == 0 {
-        return Err("The downloaded update file is empty".to_string());
+    if received == 0 || (size > 0 && received != size) {
+        let _ = std::fs::remove_file(&target);
+        return Err("update-download-failed".to_string());
     }
     Ok(target.to_string_lossy().to_string())
 }
