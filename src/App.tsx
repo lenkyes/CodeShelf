@@ -23,6 +23,7 @@ import "./App.css";
 type Filter = "all" | "favorites" | "recent" | "untagged" | string;
 
 const WRAP_KEY = "codeshelf.wrap";
+const FOLDERS_KEY = "codeshelf.folders.v1";
 
 function LibraryApp() {
   const { lang, setLang, t } = useI18n();
@@ -37,9 +38,18 @@ function LibraryApp() {
   const [pane, setPane] = useState<"code" | "notes">("code");
   const [toast, setToast] = useState("");
   const [hotkeys, setHotkeys] = useState<HotkeyStatus | null>(null);
-  const [version, setVersion] = useState("0.1.4");
+  const [version, setVersion] = useState("0.1.5");
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [extraFolders, setExtraFolders] = useState<string[]>(() => {
+    try {
+      const raw: unknown = JSON.parse(localStorage.getItem(FOLDERS_KEY) || "[]");
+      return Array.isArray(raw) ? raw.filter((name): name is string => typeof name === "string" && name.trim().length > 0) : [];
+    } catch { return []; }
+  });
+  const [folderDialogOpen, setFolderDialogOpen] = useState(false);
+  const [folderName, setFolderName] = useState("");
+  const [folderError, setFolderError] = useState("");
   const [ready, setReady] = useState(!isDesktop);
   const [locked, setLocked] = useState(false);
   const [vaulted, setVaulted] = useState(false);
@@ -55,6 +65,11 @@ function LibraryApp() {
   const detailRef = useRef<HTMLDivElement>(null);
   const focusTitle = useRef(false);
   const startNewRef = useRef<() => void>(() => undefined);
+
+  // Folders the user created from the sidebar (they exist even while empty).
+  useEffect(() => {
+    try { localStorage.setItem(FOLDERS_KEY, JSON.stringify(extraFolders)); } catch { /* storage may be unavailable */ }
+  }, [extraFolders]);
 
   // Plain libraries live in localStorage; protected ones are written to the
   // encrypted Rust vault ("vault.json") whenever they change.
@@ -75,6 +90,11 @@ function LibraryApp() {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "n") { event.preventDefault(); startNew(); }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") { event.preventDefault(); searchRef.current?.focus(); }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && editing) { event.preventDefault(); saveDraft(); }
+      // Quick copy: Ctrl+Shift+C copies the code of the snippet on screen.
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "c") {
+        if (editing || settingsOpen || folderDialogOpen || transfer.preview) return;
+        if (current) { event.preventDefault(); void copyCode(current); }
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -170,7 +190,7 @@ function LibraryApp() {
     input?.select();
   }, [editing, draft]);
 
-  const folders = useMemo(() => Array.from(new Set(snippets.map((item) => item.folder).filter(Boolean))).sort(), [snippets]);
+  const folders = useMemo(() => Array.from(new Set([...snippets.map((item) => item.folder), ...extraFolders].filter(Boolean))).sort(), [snippets, extraFolders]);
   const tags = useMemo(() => Array.from(new Set(snippets.flatMap((item) => item.tags))).sort(), [snippets]);
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -198,6 +218,7 @@ function LibraryApp() {
   }
   function startNew() {
     const item = makeNewSnippet();
+    if (filter.startsWith("folder:")) item.folder = filter.slice(7);
     setDraft(item);
     setSelectedId(item.id);
     setEditing(true);
@@ -205,6 +226,33 @@ function LibraryApp() {
     focusTitle.current = true;
   }
   startNewRef.current = startNew;
+
+  function openFolderDialog() {
+    setFolderName("");
+    setFolderError("");
+    setFolderDialogOpen(true);
+  }
+  function closeFolderDialog() {
+    setFolderDialogOpen(false);
+    setFolderName("");
+    setFolderError("");
+  }
+  function createFolder() {
+    const name = folderName.trim();
+    if (!name) { setFolderError(t("folder.err.empty")); return; }
+    if (name.length > 40) { setFolderError(t("folder.err.long")); return; }
+    const existing = folders.find((folder) => folder.toLowerCase() === name.toLowerCase());
+    const canonical = existing ?? name;
+    if (!existing) setExtraFolders((list) => [...list, name]);
+    setFolderDialogOpen(false);
+    setFolderName("");
+    setFolderError("");
+    setFilter("folder:" + canonical);
+    setQuery("");
+    setSelectedId(null);
+    setEditing(false);
+    notify(t("sidebar.folderReady", { name: canonical }));
+  }
 
   function startEdit() {
     if (!selected) return;
@@ -354,7 +402,7 @@ function LibraryApp() {
     </header>
     <div className="workspace">
       <aside className="sidebar"><div className="sidebar-scroll">
-        <div className="sidebar-heading"><span>{t("sidebar.library")}</span><button className="tiny-icon" title={t("sidebar.addFolder")} onClick={() => { const value = window.prompt(t("sidebar.newFolderPrompt")); if (value && value.trim()) { setFilter("folder:" + value.trim()); notify(t("sidebar.folderReady", { name: value.trim() })); } }}><FolderPlus size={15} /></button></div>
+        <div className="sidebar-heading"><span>{t("sidebar.library")}</span><button className="tiny-icon" title={t("sidebar.addFolder")} aria-label={t("sidebar.addFolder")} onClick={openFolderDialog}><FolderPlus size={15} /></button></div>
         <nav className="nav-group">
           <button className={'nav-item ' + (filter === "all" ? "active" : "")} onClick={() => selectFilter("all")}><Library size={16} /><span>{t("sidebar.all")}</span><span className="count">{snippets.length}</span></button>
           <button className={'nav-item ' + (filter === "favorites" ? "active" : "")} onClick={() => selectFilter("favorites")}><Heart size={16} /><span>{t("sidebar.favorites")}</span><span className="count">{snippets.filter((item) => item.favorite).length}</span></button>
@@ -379,11 +427,28 @@ function LibraryApp() {
       <main className="detail-panel">{current ? <><div className="detail-toolbar"><div className="breadcrumb"><span>{editing ? (snippets.some((item) => item.id === current.id) ? t("detail.editing") : t("detail.newSnippet")) : current.folder.toUpperCase()}</span><ChevronRight size={13} /><span>{current.language.toUpperCase()}</span></div><div className="toolbar-actions">{editing ? <><button className="secondary-button" onClick={cancelEdit}><X size={14} />{t("detail.cancel")}</button><button className="primary-button save-button" onClick={saveDraft}><Check size={15} />{t("detail.save")}</button></> : <><button className={'icon-button ' + (current.favorite ? "is-favorite" : "")} title={t("detail.favorite")} onClick={() => toggleFavorite(current)}><Heart size={17} fill={current.favorite ? "currentColor" : "none"} /></button><button className="secondary-button" onClick={startEdit}><Pencil size={14} />{t("detail.edit")}</button><button className="primary-button copy-button" onClick={() => copyCode(current)}><Copy size={14} />{t("detail.copyCode")}</button><button className="icon-button" title={t("detail.delete")} onClick={deleteSelected}><Trash2 size={16} /></button></>}</div></div>
         <div className="detail-scroll" ref={detailRef}><div className="snippet-title-area">{editing ? <input ref={titleRef} className="title-input" value={current.title} onChange={(event) => setDraftValue("title", event.target.value)} placeholder={t("detail.titlePlaceholder")} /> : <h2>{current.title}</h2>}{editing ? <textarea className="description-input" rows={2} value={current.description} onChange={(event) => setDraftValue("description", event.target.value)} placeholder={t("detail.descPlaceholder")} /> : <p className="detail-description">{current.description || t("detail.descEmpty")}</p>}<div className="metadata-row">{editing ? <><label className="field-chip"><Folder size={13} /><select value={current.folder} onChange={(event) => setDraftValue("folder", event.target.value)}>{Array.from(new Set([...folders, current.folder, "Inbox"])).map((folder) => <option key={folder}>{folder}</option>)}</select><ChevronDown size={12} /></label><label className="field-chip language-field"><Code2 size={13} /><input value={current.language} onChange={(event) => setDraftValue("language", event.target.value)} placeholder={t("detail.languagePlaceholder")} /></label><label className="field-chip tags-field"><Tag size={13} /><input value={current.tags.join(", ")} onChange={(event) => setDraftValue("tags", event.target.value.split(",").map((tag) => tag.trim()).filter(Boolean))} placeholder={t("detail.tagsPlaceholder")} /></label></> : <><span className="meta-pill"><Folder size={13} />{current.folder}</span><span className="meta-pill"><Code2 size={13} />{current.language}</span>{current.tags.map((tag) => <button key={tag} className="meta-tag" onClick={() => selectFilter("tag:" + tag)}>#{tag}</button>)}<button className="add-tag-button" onClick={startEdit}><Plus size={13} /><span>{t("detail.addTag")}</span></button></>}</div></div>
           <div className="editor-card"><div className="editor-header"><div className="editor-tabs"><button className={'editor-tab ' + (pane === "code" ? "active" : "")} onClick={() => setPane("code")}><Braces size={14} />{t("detail.code")}</button><button className={'editor-tab ' + (pane === "notes" ? "active" : "")} onClick={() => setPane("notes")}><FileJson size={14} />{t("detail.notes")}</button></div><div className="editor-tools"><span className="editor-language"><span className="language-dot" />{pane === "code" ? current.language : t("detail.markdown")}</span><span className="tool-divider" />{pane === "code" && !editing && <button className={'editor-tool-toggle' + (wrap ? " active" : "")} title={wrap ? t("detail.wrapOn") : t("detail.wrapOff")} onClick={toggleWrap}><WrapText size={13} /><span>{t("detail.wrap")}</span></button>}{!editing && <button className="editor-copy" onClick={() => pane === "code" ? copyCode(current) : navigator.clipboard.writeText(current.notes).then(() => notify(t("toast.notesCopied")))}><Copy size={13} />{t("detail.copy")}</button>}<button className="icon-button small" title={t("detail.moreActions")} onClick={() => notify(t("toast.usedTimes", { count: current.useCount }))}><MoreHorizontal size={16} /></button></div></div>{pane === "code" ? editing ? <textarea className="code-input" spellCheck={false} value={current.code} onChange={(event) => setDraftValue("code", event.target.value)} onKeyDown={onEditorKeyDown} placeholder={t("detail.codePlaceholder")} /> : <div className={'code-view' + (wrap ? " is-wrapped" : "")}><div className="line-numbers">{(current.code || " ").split("\n").map((_, index) => <span key={index}>{index + 1}</span>)}</div><pre><code className="hljs" dangerouslySetInnerHTML={{ __html: highlighted(current.code, current.language) }} /></pre></div> : editing ? <textarea className="notes-input" spellCheck={false} value={current.notes} onChange={(event) => setDraftValue("notes", event.target.value)} placeholder={t("detail.notesPlaceholder")} /> : <div className="notes-view"><pre>{current.notes || t("detail.notesEmpty")}</pre></div>}<div className="editor-footer"><span>{pane === "code" ? t("detail.lines", { count: current.code.split("\n").length }) : t("detail.markdownNotes")}</span><span>{t("detail.characters", { count: pane === "code" ? current.code.length : current.notes.length })}</span></div></div>
-          <div className="detail-bottom"><div className="usage-card"><div className="usage-icon"><Copy size={15} /></div><div><strong>{t("detail.usedTimes", { count: current.useCount })}</strong><p>{t("detail.lastEdited", { when: dateLabel(current.updatedAt, lang).toLowerCase() })}</p></div></div><div className="detail-shortcut"><kbd>Ctrl</kbd><span>+</span><kbd>Shift</kbd><span>+</span><kbd>C</kbd><span className="shortcut-label">{t("detail.quickCopy")}</span></div></div></div></> : <div className="welcome-state"><div className="welcome-mark"><Braces size={28} /></div><span className="eyebrow">{t("welcome.eyebrow")}</span><h2>{t("welcome.title1")}<br /><em>{t("welcome.title2")}</em></h2><p>{t("welcome.body")}</p><button className="primary-button" onClick={startNew}><Plus size={16} />{t("welcome.cta")}</button><div className="welcome-hint"><kbd>Ctrl</kbd><span>+</span><kbd>N</kbd><span>{t("welcome.hintToCreate")}</span></div></div>}<div className="detail-status"><span><span className="status-dot" />{t("detail.allSaved")}</span><span>{t("detail.localLibrary")} <span className="status-separator">·</span> {t("detail.items", { count: snippets.length })}</span></div></main>
+          <div className="detail-bottom"><div className="usage-card"><div className="usage-icon"><Copy size={15} /></div><div><strong>{t("detail.usedTimes", { count: current.useCount })}</strong><p>{t("detail.lastEdited", { when: dateLabel(current.updatedAt, lang).toLowerCase() })}</p></div></div><div className="detail-shortcut" title={t("detail.quickCopyTitle")}><kbd>Ctrl</kbd><span>+</span><kbd>Shift</kbd><span>+</span><kbd>C</kbd><span className="shortcut-label">{t("detail.quickCopy")}</span></div></div></div></> : <div className="welcome-state"><div className="welcome-mark"><Braces size={28} /></div><span className="eyebrow">{t("welcome.eyebrow")}</span><h2>{t("welcome.title1")}<br /><em>{t("welcome.title2")}</em></h2><p>{t("welcome.body")}</p><button className="primary-button" onClick={startNew}><Plus size={16} />{t("welcome.cta")}</button><div className="welcome-hint"><kbd>Ctrl</kbd><span>+</span><kbd>N</kbd><span>{t("welcome.hintToCreate")}</span></div></div>}<div className="detail-status"><span><span className="status-dot" />{t("detail.allSaved")}</span><span>{t("detail.localLibrary")} <span className="status-separator">·</span> {t("detail.items", { count: snippets.length })}</span></div></main>
     </div>
     {toast && <div className="toast"><Check size={15} />{toast}</div>}
     {settingsOpen && <SettingsDialog version={version} hotkeys={hotkeys} info={appInfo} transfer={transfer} onImport={onImportClick} onClose={() => setSettingsOpen(false)} security={security} onSecurityEnable={enableSecurity} onSecurityChange={changeSecurity} onSecurityDisable={disableSecurity} onLockNow={lockNow} />}
     {transfer.preview && <ImportPreviewDialog preview={transfer.preview} onMerge={() => transfer.confirmImport("merge")} onReplace={() => transfer.confirmImport("replace")} onCancel={transfer.cancelImport} />}
+    {folderDialogOpen && <div className="modal-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeFolderDialog(); }}>
+      <section className="modal-card folder-card" role="dialog" aria-modal="true" aria-label={t("folder.title")} onKeyDown={(event) => { if (event.key === "Escape") closeFolderDialog(); }}>
+        <header className="modal-header">
+          <div className="modal-title"><span className="modal-icon"><FolderPlus size={16} /></span><div><strong>{t("folder.title")}</strong><span className="modal-subtitle">{t("folder.subtitle")}</span></div></div>
+          <button className="icon-button small" aria-label={t("folder.cancel")} onClick={closeFolderDialog}><X size={16} /></button>
+        </header>
+        <form className="modal-body" onSubmit={(event) => { event.preventDefault(); createFolder(); }}>
+          <input className="folder-input" autoFocus value={folderName} onChange={(event) => { setFolderName(event.target.value); setFolderError(""); }} placeholder={t("folder.placeholder")} aria-label={t("folder.placeholder")} maxLength={60} />
+          {folderError && <p className="modal-warning">{folderError}</p>}
+          <p className="modal-note">{t("folder.note")}</p>
+        </form>
+        <footer className="modal-footer">
+          <button className="secondary-button" onClick={closeFolderDialog}>{t("folder.cancel")}</button>
+          <button className="primary-button" onClick={createFolder}><Check size={14} />{t("folder.create")}</button>
+        </footer>
+      </section>
+    </div>}
   </div>;
 }
 

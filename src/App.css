@@ -264,3 +264,8 @@ button { color: inherit; }
 .security-field span { color: #6a7186; font-size: 10px; font-weight: 600; }
 .security-field input { height: 32px; padding: 0 9px; border: 1px solid #dfe3ee; border-radius: 7px; outline: 0; color: #333a4a; background: #fff; font: 11px 'DM Sans', sans-serif; }
 .security-field input:focus { border-color: #aab0ee; box-shadow: 0 0 6px 3px #6c76db12; }
+/* ---- New folder dialog ---- */
+.folder-card { width: min(400px, 100%); }
+.folder-input { width: 100%; height: 40px; padding: 0 12px; border: 1px solid #dfe3f0; border-radius: 9px; outline: 0; color: #252a3a; background: #fff; font-size: 14px; }
+.folder-input:focus { border-color: #9aa3e8; box-shadow: 0 0 0 3px #6c76db16; }
+.folder-input::placeholder { color: #a9aebd; }

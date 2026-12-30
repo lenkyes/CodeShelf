@@ -262,6 +262,16 @@ const en = {
   "lock.lockedOut": "Too many attempts. Try again in {seconds}s.",
   "lock.hint": "Hint: {hint}",
   "lock.footer": "Encrypted on this device · CodeShelf v{version}",
+
+  "detail.quickCopyTitle": "Copy this snippet's code (Ctrl+Shift+C)",
+  "folder.title": "New folder",
+  "folder.subtitle": "Folders group snippets in the sidebar.",
+  "folder.placeholder": "Folder name",
+  "folder.create": "Create folder",
+  "folder.cancel": "Cancel",
+  "folder.note": "The folder is saved right away. New snippets created while it is selected go into it, and any snippet can be moved here from the Edit form.",
+  "folder.err.empty": "Enter a folder name.",
+  "folder.err.long": "Folder names are limited to 40 characters.",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -523,6 +533,16 @@ const zh: Record<MessageKey, string> = {
   "lock.lockedOut": "尝试次数过多，请在 {seconds} 秒后重试。",
   "lock.hint": "提示：{hint}",
   "lock.footer": "数据已加密保存在本机 · CodeShelf v{version}",
+
+  "detail.quickCopyTitle": "复制当前片段的代码（Ctrl+Shift+C）",
+  "folder.title": "新建文件夹",
+  "folder.subtitle": "文件夹用于在侧边栏给片段分组。",
+  "folder.placeholder": "文件夹名称",
+  "folder.create": "创建文件夹",
+  "folder.cancel": "取消",
+  "folder.note": "文件夹会立即保存。选中该文件夹时新建的片段会自动归入其中，也可以在编辑片段时把已有片段移进来。",
+  "folder.err.empty": "请输入文件夹名称。",
+  "folder.err.long": "文件夹名称最多 40 个字符。",
 };
 
 const dictionaries: Record<Language, Record<MessageKey, string>> = { en, "zh-CN": zh };
